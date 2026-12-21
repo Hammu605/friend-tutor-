@@ -278,6 +278,52 @@ class TutorRepository(
         }
     }
 
+    suspend fun seedStarterVocabPack(onlyIfEmpty: Boolean = true): Result<Int> {
+        var docPath = "users/unauthenticated/vocab"
+        return try {
+            val uid = requireUserId()
+            docPath = "users/$uid/vocab"
+            val existingSnap = vocabCol(uid).limit(1).get().await()
+            if (onlyIfEmpty && !existingSnap.isEmpty) {
+                return Result.success(0)
+            }
+            var added = 0
+            val batch = db.batch()
+            STARTER_VOCAB_PACK.forEach { seed ->
+                val ref = vocabCol(uid).document()
+                val payload = mapOf(
+                    "userId" to uid,
+                    "word" to seed.word,
+                    "phonetic" to seed.phonetic,
+                    "partOfSpeech" to seed.partOfSpeech,
+                    "definition" to seed.definition,
+                    "example" to seed.example,
+                    "source" to "daily",
+                    "status" to "learning",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                batch.set(ref, payload)
+                added++
+            }
+            batch.commit().await()
+            runCatching {
+                profileRef(uid).update(
+                    mapOf(
+                        "totalWords" to FieldValue.increment(added.toLong()),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(added)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun toggleVocabStatus(cardId: String, currentStatus: String): Result<Unit> {
         var docPath = "users/unauthenticated/vocab/$cardId"
         return try {

@@ -66,11 +66,13 @@ fun TranscribeScreen(
     recordingSeconds: Int,
     amplitude: Float,
     coachingState: UiState<AudioCoachingResult>?,
+    recognizedSpeakerBanner: String?,
     playingTtsKey: String?,
     loadingTtsKey: String?,
     onSelectPrompt: (SpeakingPrompt) -> Unit,
     onToggleRecord: () -> Unit,
     onPlayTts: (String, String) -> Unit,
+    onOpenSpeakerVoices: () -> Unit,
     onBackHome: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -93,17 +95,52 @@ fun TranscribeScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Column {
-                Text(
-                    text = "Speak & Transcribe",
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = "Record your English speech for instant transcript and coaching",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Speak & Transcribe",
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Text(
+                            text = "Fast transcript, coaching & speaker detection",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    FilterChip(
+                        selected = false,
+                        onClick = onOpenSpeakerVoices,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.RecordVoiceOver,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = { Text("Voices") },
+                        modifier = Modifier.testTag("transcribe_open_voices_chip")
+                    )
+                }
+                if (!recognizedSpeakerBanner.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = recognizedSpeakerBanner,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        )
+                    }
+                }
             }
         }
 

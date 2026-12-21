@@ -18,18 +18,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SpatialAudioOff
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -39,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,11 +58,13 @@ import com.example.R
 import com.example.data.AppDestination
 import com.example.data.DailyWord
 import com.example.data.PracticeSession
+import com.example.data.ROTATING_GREETINGS
 import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.ui.components.DailyGoalRing
 import com.example.ui.components.EditorialBadge
 import com.example.ui.components.PronounceIconButton
+import java.util.Calendar
 
 @Composable
 fun HomeScreen(
@@ -68,6 +72,7 @@ fun HomeScreen(
     sessionsState: UiState<List<PracticeSession>>,
     dailyWord: DailyWord,
     vocabCount: Int,
+    savedSpeakersCount: Int,
     playingTtsKey: String?,
     loadingTtsKey: String?,
     onNavigate: (AppDestination) -> Unit,
@@ -78,12 +83,18 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val profile = (profileState as? UiState.Success)?.data
-    val displayName = profile?.displayName?.substringBefore(" ") ?: "Learner"
     val streak = profile?.streakCount?.toInt() ?: 1
     val todayMinutes = profile?.todayMinutes?.toInt() ?: 0
     val goalMinutes = profile?.dailyGoalMinutes?.toInt() ?: 15
     val level = profile?.level ?: "B1"
     val sessions = (sessionsState as? UiState.Success)?.data.orEmpty()
+
+    // Rotate greeting gently by hour of day / session without ever truncating names
+    val greeting = remember {
+        val slot = (Calendar.getInstance().get(Calendar.HOUR_OF_DAY) +
+            Calendar.getInstance().get(Calendar.DAY_OF_YEAR)) % ROTATING_GREETINGS.size
+        ROTATING_GREETINGS[slot]
+    }
 
     LazyColumn(
         modifier = modifier
@@ -92,65 +103,65 @@ fun HomeScreen(
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Header greeting + streak + settings
+        // Header: clean rotating greeting vertically parallel with Settings gear icon
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = "Good practice, $displayName",
+                        text = greeting,
                         style = MaterialTheme.typography.headlineLarge,
                         color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        modifier = Modifier.weight(1f)
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.testTag("open_settings_button")
                     ) {
-                        EditorialBadge(
-                            label = "CEFR $level",
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "Tutor settings and profile",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.tertiaryContainer
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.LocalFireDepartment,
-                                    contentDescription = "Streak",
-                                    tint = MaterialTheme.colorScheme.tertiary,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text(
-                                    text = "$streak day streak",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer
-                                )
-                            }
-                        }
                     }
                 }
-                IconButton(
-                    onClick = onOpenSettings,
-                    modifier = Modifier.testTag("open_settings_button")
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Settings,
-                        contentDescription = "Tutor settings and profile",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    EditorialBadge(
+                        label = "CEFR $level",
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                     )
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.tertiaryContainer
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LocalFireDepartment,
+                                contentDescription = "Streak",
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = "$streak day streak",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -208,7 +219,7 @@ fun HomeScreen(
             }
         }
 
-        // Hero Card: Live Voice Conversation (gemini-4-live)
+        // Hero Card: Live Voice Conversation (Phone-call style audio + Punjabi captions)
         item {
             Box(
                 modifier = Modifier
@@ -258,7 +269,7 @@ fun HomeScreen(
                                 )
                                 Spacer(modifier = Modifier.width(5.dp))
                                 Text(
-                                    text = "Live Voice Tutor",
+                                    text = "Live Voice Call",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = Color.White
                                 )
@@ -272,7 +283,7 @@ fun HomeScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Tap to speak freely and hear instant natural replies.",
+                            text = "Earpiece, speaker, or headset + Punjabi captions.",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.85f)
                         )
@@ -281,7 +292,7 @@ fun HomeScreen(
             }
         }
 
-        // Studio Modes Grid
+        // Practice Studios Grid (3 neat rows of 2)
         item {
             Text(
                 text = "Practice Studios",
@@ -298,7 +309,7 @@ fun HomeScreen(
                 StudioTile(
                     icon = Icons.Rounded.ChatBubbleOutline,
                     title = "Scenario Chat",
-                    subtitle = "Roleplay & instant tips",
+                    subtitle = "Tap words & translate",
                     accentColor = MaterialTheme.colorScheme.primary,
                     accentContainer = MaterialTheme.colorScheme.primaryContainer,
                     testTag = "home_chat_tile",
@@ -324,20 +335,48 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 StudioTile(
+                    icon = Icons.Rounded.EditNote,
+                    title = "Dictation & Copy",
+                    subtitle = "Write & check spelling",
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    accentContainer = MaterialTheme.colorScheme.primaryContainer,
+                    testTag = "home_dictate_tile",
+                    onClick = { onNavigate(AppDestination.DICTATE) },
+                    modifier = Modifier.weight(1f)
+                )
+                StudioTile(
                     icon = Icons.Rounded.Mic,
                     title = "Speak & Transcribe",
-                    subtitle = "Pronunciation & fluency",
+                    subtitle = "Fast voice coaching",
                     accentColor = MaterialTheme.colorScheme.tertiary,
                     accentContainer = MaterialTheme.colorScheme.tertiaryContainer,
                     testTag = "home_speak_tile",
                     onClick = { onNavigate(AppDestination.SPEAK) },
                     modifier = Modifier.weight(1f)
                 )
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                StudioTile(
+                    icon = Icons.Rounded.SpatialAudioOff,
+                    title = "Speaker Voices",
+                    subtitle = if (savedSpeakersCount > 0) "$savedSpeakersCount saved clips" else "Save & recognize voices",
+                    accentColor = MaterialTheme.colorScheme.secondary,
+                    accentContainer = MaterialTheme.colorScheme.secondaryContainer,
+                    testTag = "home_speakers_tile",
+                    onClick = { onNavigate(AppDestination.SPEAKERS) },
+                    modifier = Modifier.weight(1f)
+                )
                 StudioTile(
                     icon = Icons.Rounded.GraphicEq,
                     title = "Word Bank",
                     subtitle = "$vocabCount saved phrases",
-                    accentColor = MaterialTheme.colorScheme.secondary,
+                    accentColor = MaterialTheme.colorScheme.tertiary,
                     accentContainer = MaterialTheme.colorScheme.surfaceVariant,
                     testTag = "home_vocab_tile",
                     onClick = { onNavigate(AppDestination.VOCAB) },
@@ -454,7 +493,7 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Complete a live voice chat, photo lesson, or audio drill to see your sessions and scores here.",
+                        text = "Your live voice calls, chats, dictation checks, and photo lessons save automatically here.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(18.dp)
@@ -462,7 +501,7 @@ fun HomeScreen(
                 }
             }
         } else {
-            items(sessions.take(5), key = { it.id }) { session ->
+            items(sessions.take(6), key = { it.id }) { session ->
                 SessionHistoryCard(
                     session = session,
                     onDelete = { onDeleteSession(session) }

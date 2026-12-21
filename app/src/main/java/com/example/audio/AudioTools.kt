@@ -17,10 +17,11 @@ import java.io.File
 import java.io.FileOutputStream
 
 private const val TAG = "AudioTools"
-private const val MAX_AUDIO_BYTES = 18 * 1024 * 1024 // Stay comfortably below 20MB inline limit
+private const val MAX_AUDIO_BYTES = 18 * 1024 * 1024
 
 /**
- * Plays WAV or raw PCM (24kHz 16-bit mono) audio bytes returned by Gemini TTS.
+ * Plays WAV, compressed, or raw PCM (24kHz 16-bit mono) audio bytes from Gemini TTS
+ * with real-time playback speed updates (0.6x–1.75x).
  */
 class TtsAudioPlayer(private val context: Context) {
     private var mediaPlayer: MediaPlayer? = null
@@ -30,10 +31,11 @@ class TtsAudioPlayer(private val context: Context) {
     private val _playingKey = MutableStateFlow<String?>(null)
     val playingKey: StateFlow<String?> = _playingKey.asStateFlow()
 
-    suspend fun playAudio(key: String, bytes: ByteArray, mimeType: String?) {
+    suspend fun playAudio(key: String, bytes: ByteArray, mimeType: String?, speed: Float = 1.0f) {
         stop()
         if (bytes.isEmpty()) return
         _playingKey.value = key
+        val safeSpeed = speed.coerceIn(0.6f, 1.75f)
 
         val isWav = (bytes.size >= 4 &&
             bytes[0] == 'R'.code.toByte() &&
@@ -79,12 +81,12 @@ class TtsAudioPlayer(private val context: Context) {
                                 true
                             }
                             prepare()
+                            applyMediaPlayerSpeed(this, safeSpeed)
                             start()
                         }
                         mediaPlayer = mp
                     }
                 } else {
-                    // Raw PCM 16-bit mono (extract sample rate from mimeType if present, default 24000Hz)
                     val sampleRate = Regex("rate=(\\d+)").find(mimeType.orEmpty())
                         ?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 24000
                     val minBuf = AudioTrack.getMinBufferSize(
@@ -121,11 +123,41 @@ class TtsAudioPlayer(private val context: Context) {
                         override fun onPeriodicNotification(t: AudioTrack?) = Unit
                     })
                     track.play()
+                    applyAudioTrackSpeed(track, safeSpeed)
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to play Gemini TTS audio", e)
                 stop()
             }
+        }
+    }
+
+    /** Adjusts playback speed immediately even while audio is actively playing. */
+    fun updateSpeed(speed: Float) {
+        val safeSpeed = speed.coerceIn(0.6f, 1.75f)
+        mediaPlayer?.let { applyMediaPlayerSpeed(it, safeSpeed) }
+        audioTrack?.let { applyAudioTrackSpeed(it, safeSpeed) }
+    }
+
+    private fun applyMediaPlayerSpeed(mp: MediaPlayer, speed: Float) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            runCatching {
+                val params = mp.playbackParams
+                params.speed = speed
+                params.pitch = 1.0f
+                mp.playbackParams = params
+            }.onFailure { Log.w(TAG, "Could not set MediaPlayer speed=$speed", it) }
+        }
+    }
+
+    private fun applyAudioTrackSpeed(track: AudioTrack, speed: Float) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            runCatching {
+                val params = track.playbackParams
+                params.speed = speed
+                params.pitch = 1.0f
+                track.playbackParams = params
+            }.onFailure { Log.w(TAG, "Could not set AudioTrack speed=$speed", it) }
         }
     }
 
@@ -146,7 +178,7 @@ class TtsAudioPlayer(private val context: Context) {
 }
 
 /**
- * Records user speech to a compact AAC/M4A file in cacheDir for Gemini audio transcription.
+ * Records user speech to a compact mono AAC/M4A file in cacheDir for reliable Gemini transcription.
  */
 class VoiceClipRecorder(private val context: Context) {
     private var recorder: MediaRecorder? = null
@@ -169,7 +201,8 @@ class VoiceClipRecorder(private val context: Context) {
             setAudioSource(MediaRecorder.AudioSource.MIC)
             setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            setAudioEncodingBitRate(64000)
+            setAudioChannels(1)
+            setAudioEncodingBitRate(48000)
             setAudioSamplingRate(16000)
             setMaxFileSize(MAX_AUDIO_BYTES.toLong())
             setOutputFile(file.absolutePath)
@@ -183,7 +216,7 @@ class VoiceClipRecorder(private val context: Context) {
     fun currentAmplitudeNormalized(): Float {
         return try {
             val amp = recorder?.maxAmplitude ?: 0
-            (amp / 18000f).coerceIn(0.08f, 1f)
+            (amp / 16000f).coerceIn(0.08f, 1f)
         } catch (_: Exception) {
             0.08f
         }
@@ -194,23 +227,31 @@ class VoiceClipRecorder(private val context: Context) {
         return ((System.currentTimeMillis() - startedAtMs) / 1000L).toInt()
     }
 
+    fun elapsedMillis(): Long {
+        if (startedAtMs == 0L) return 0L
+        return System.currentTimeMillis() - startedAtMs
+    }
+
     fun stopAndReadBytes(): Result<Pair<ByteArray, String>> = runCatching {
         val rec = recorder ?: error("No active recording.")
         val file = currentFile ?: error("Missing recorded audio file.")
+        val durationMs = elapsedMillis()
         recorder = null
         startedAtMs = 0L
         try {
             rec.stop()
         } catch (e: Exception) {
-            Log.w(TAG, "MediaRecorder stop error", e)
-            throw IllegalStateException("Recording was too short. Please speak for at least 1 second.")
+            Log.w(TAG, "MediaRecorder stop error after ${durationMs}ms", e)
+            runCatching { file.delete() }
+            currentFile = null
+            throw IllegalStateException("Please hold or speak for at least 1 second.")
         } finally {
             runCatching { rec.release() }
         }
         val bytes = file.readBytes()
         file.delete()
         currentFile = null
-        require(bytes.isNotEmpty()) { "Recorded audio clip is empty." }
+        require(bytes.size > 512) { "Recording was too short. Please try again." }
         require(bytes.size <= MAX_AUDIO_BYTES) { "Audio clip is too large (max 18MB)." }
         bytes to "audio/mp4"
     }

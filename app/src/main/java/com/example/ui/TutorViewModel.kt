@@ -9,14 +9,29 @@ import android.provider.MediaStore
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.audio.AudioRouteMode
+import com.example.audio.AudioRouteStatus
+import com.example.audio.CallAudioRouter
+import com.example.audio.SpeakerMatchOutcome
+import com.example.audio.SpeakerProfileStore
+import com.example.audio.SpeakerSample
 import com.example.audio.TtsAudioPlayer
 import com.example.audio.VoiceClipRecorder
+import android.media.AudioAttributes
+import android.media.MediaRecorder
+import com.example.audio.CallProximityManager
+import com.example.data.DictationMode
 import com.example.data.AudioCoachingResult
 import com.example.data.ChatMessage
 import com.example.data.DAILY_WORDS
+import com.example.data.DEFAULT_DICTATION_PASSAGES
 import com.example.data.DEFAULT_SCENARIOS
 import com.example.data.DailyWord
+import com.example.data.DictationCheckResult
+import com.example.data.DictationPassage
 import com.example.data.GeminiTutorService
+import com.example.data.LiveTranscriptLine
+import com.example.data.LocalTutorPreferences
 import com.example.data.PhotoAnalysisResult
 import com.example.data.PracticeSession
 import com.example.data.SPEAKING_PROMPTS
@@ -25,11 +40,14 @@ import com.example.data.TutorRepository
 import com.example.data.TutorScenario
 import com.example.data.UiState
 import com.example.data.UserProfile
+import com.example.data.UserSettingsStore
 import com.example.data.VocabCard
+import com.example.data.WordLookupResult
 import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.LiveSession
 import com.google.firebase.ai.type.PublicPreviewAPI
 import com.google.firebase.ai.type.content
+import com.google.firebase.ai.type.liveAudioConversationConfig
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -45,6 +63,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Calendar
@@ -67,15 +86,24 @@ class TutorViewModel(
     private val aiService: GeminiTutorService,
     private val ttsPlayer: TtsAudioPlayer,
     private val voiceRecorder: VoiceClipRecorder,
+    private val callAudioRouter: CallAudioRouter,
+    private val proximityManager: CallProximityManager,
+    private val speakerStore: SpeakerProfileStore,
+    private val settingsStore: UserSettingsStore,
     private val currentUserId: String,
 ) : ViewModel() {
 
-    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 6)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
     val playingTtsKey: StateFlow<String?> = ttsPlayer.playingKey
     private val _loadingTtsKey = MutableStateFlow<String?>(null)
     val loadingTtsKey: StateFlow<String?> = _loadingTtsKey.asStateFlow()
+
+    val localPrefs: StateFlow<LocalTutorPreferences> = settingsStore.preferences
+    val audioRouteStatus: StateFlow<AudioRouteStatus> = callAudioRouter.status
+    val savedSpeakerSamples: StateFlow<List<SpeakerSample>> = speakerStore.samples
+    val playingSpeakerSampleId: StateFlow<String?> = speakerStore.playingSampleId
 
     // --- Firestore Live Flows with two-tier CancellationException unwrapping ---
 
@@ -137,6 +165,11 @@ class TutorViewModel(
             repository.ensureProfileExists().onFailure { err ->
                 Log.w(TAG, "ensureProfileExists failed", err)
             }
+            if (!settingsStore.preferences.value.starterWordsSeeded) {
+                repository.seedStarterVocabPack(onlyIfEmpty = true).onSuccess {
+                    settingsStore.markStarterWordsSeeded()
+                }
+            }
         }
     }
 
@@ -145,8 +178,9 @@ class TutorViewModel(
 
     private fun currentLevel(): String = currentProfileOrNull()?.level ?: "B1"
     private fun currentVoice(): String = currentProfileOrNull()?.preferredVoice ?: "Kore"
+    private fun currentTtsSpeed(): Float = localPrefs.value.ttsSpeed
 
-    // --- Profile & Preferences ---
+    // --- Profile & Local Preferences ---
 
     fun updatePreferences(level: String, dailyGoalMinutes: Int, preferredVoice: String, displayName: String? = null) {
         viewModelScope.launch {
@@ -154,6 +188,59 @@ class TutorViewModel(
                 .onSuccess { _events.tryEmit("Preferences updated") }
                 .onFailure { _events.tryEmit(it.message ?: "Could not update preferences") }
         }
+    }
+
+    fun setAutoReadTutorReplies(enabled: Boolean) {
+        settingsStore.setAutoReadTutorReplies(enabled)
+        if (!enabled) ttsPlayer.stop()
+        _events.tryEmit(if (enabled) "Auto-read speaker turned ON" else "Auto-read speaker turned OFF")
+    }
+
+    fun setTtsSpeed(speed: Float) {
+        val safe = speed.coerceIn(0.6f, 1.75f)
+        settingsStore.setTtsSpeed(safe)
+        ttsPlayer.updateSpeed(safe)
+    }
+
+    fun setAudioRouteMode(mode: AudioRouteMode) {
+        settingsStore.setAudioRouteMode(mode)
+        callAudioRouter.applyRoute(mode)
+        val headset = audioRouteStatus.value.headphonesConnected
+        proximityManager.setScreenOffEnabled(!headset && mode != AudioRouteMode.SPEAKER)
+    }
+
+    fun refreshAudioDevices() {
+        callAudioRouter.refreshDevices()
+    }
+
+    fun previewVoice(voiceName: String) {
+        val key = "preview_$voiceName"
+        if (playingTtsKey.value == key) {
+            ttsPlayer.stop()
+            return
+        }
+        viewModelScope.launch {
+            _loadingTtsKey.value = key
+            try {
+                val audio = aiService.synthesizeSpeech(
+                    text = "Hello! I am $voiceName, your English tutor. Let's practice together.",
+                    voiceName = voiceName,
+                    expressive = false
+                )
+                ttsPlayer.playAudio(key, audio.bytes, audio.mimeType, speed = currentTtsSpeed())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _events.tryEmit(e.localizedMessage ?: "Could not preview $voiceName.")
+            } finally {
+                if (_loadingTtsKey.value == key) _loadingTtsKey.value = null
+            }
+        }
+    }
+
+    fun saveOptionalCustomKeys(audioKey: String, visionKey: String, audioEndpoint: String) {
+        settingsStore.saveOptionalCustomKeys(audioKey, visionKey, audioEndpoint)
+        _events.tryEmit("Local API key settings saved on this device")
     }
 
     // --- Vocabulary CRUD ---
@@ -170,6 +257,17 @@ class TutorViewModel(
             repository.saveVocabCard(word, phonetic, partOfSpeech, definition, example, source)
                 .onSuccess { _events.tryEmit("Saved \"$word\" to your word bank") }
                 .onFailure { _events.tryEmit(it.message ?: "Could not save word") }
+        }
+    }
+
+    fun loadStarterWords() {
+        viewModelScope.launch {
+            repository.seedStarterVocabPack(onlyIfEmpty = false)
+                .onSuccess { count ->
+                    settingsStore.markStarterWordsSeeded()
+                    _events.tryEmit("Added $count starter words to your Word Bank!")
+                }
+                .onFailure { _events.tryEmit(it.message ?: "Could not add starter words") }
         }
     }
 
@@ -196,9 +294,14 @@ class TutorViewModel(
         }
     }
 
-    // --- Gemini Expressive TTS ---
+    // --- Fast Cached Gemini TTS with Speed Control ---
 
-    fun toggleSpeakText(key: String, text: String, expressive: Boolean = true) {
+    fun toggleSpeakText(
+        key: String,
+        text: String,
+        expressive: Boolean = false,
+        speedOverride: Float? = null
+    ) {
         if (playingTtsKey.value == key) {
             ttsPlayer.stop()
             return
@@ -211,7 +314,12 @@ class TutorViewModel(
                     voiceName = currentVoice(),
                     expressive = expressive
                 )
-                ttsPlayer.playAudio(key, audio.bytes, audio.mimeType)
+                ttsPlayer.playAudio(
+                    key = key,
+                    bytes = audio.bytes,
+                    mimeType = audio.mimeType,
+                    speed = speedOverride ?: currentTtsSpeed()
+                )
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "TTS timed out", e)
                 _events.tryEmit("Speech synthesis timed out. Please try again.")
@@ -232,7 +340,33 @@ class TutorViewModel(
         ttsPlayer.stop()
     }
 
-    // --- Multi-Turn AI Chat Tutor ---
+    // --- Word Tap Dictionary Popup (English + Punjabi) ---
+
+    private val _wordLookupState = MutableStateFlow<UiState<WordLookupResult>?>(null)
+    val wordLookupState: StateFlow<UiState<WordLookupResult>?> = _wordLookupState.asStateFlow()
+
+    fun lookupWord(word: String, contextSentence: String) {
+        val cleaned = word.trim().trim { !it.isLetterOrDigit() && it != '\'' && it != '-' }
+        if (cleaned.isEmpty()) return
+        _wordLookupState.value = UiState.Loading
+        viewModelScope.launch {
+            try {
+                val result = aiService.lookupWordDetails(cleaned, contextSentence, currentLevel())
+                _wordLookupState.value = UiState.Success(result)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Word lookup failed", e)
+                _wordLookupState.value = UiState.Error(e.localizedMessage ?: "Could not look up \"$cleaned\".")
+            }
+        }
+    }
+
+    fun dismissWordLookup() {
+        _wordLookupState.value = null
+    }
+
+    // --- Multi-Turn AI Chat Tutor with Punjabi Translation ---
 
     private val _selectedScenario = MutableStateFlow(DEFAULT_SCENARIOS.first())
     val selectedScenario: StateFlow<TutorScenario> = _selectedScenario.asStateFlow()
@@ -254,6 +388,15 @@ class TutorViewModel(
     private val _chatError = MutableStateFlow<String?>(null)
     val chatError: StateFlow<String?> = _chatError.asStateFlow()
 
+    private val _translatingChatId = MutableStateFlow<String?>(null)
+    val translatingChatId: StateFlow<String?> = _translatingChatId.asStateFlow()
+
+    private val _fullChatTranslation = MutableStateFlow<String?>(null)
+    val fullChatTranslation: StateFlow<String?> = _fullChatTranslation.asStateFlow()
+
+    private val _isTranslatingFullChat = MutableStateFlow(false)
+    val isTranslatingFullChat: StateFlow<Boolean> = _isTranslatingFullChat.asStateFlow()
+
     private val chatHistory = mutableListOf<Content>()
     private var chatStartedAtMs: Long = System.currentTimeMillis()
 
@@ -262,6 +405,7 @@ class TutorViewModel(
         chatHistory.clear()
         chatStartedAtMs = System.currentTimeMillis()
         _chatError.value = null
+        _fullChatTranslation.value = null
         _chatMessages.value = listOf(
             ChatMessage(
                 id = UUID.randomUUID().toString(),
@@ -299,16 +443,18 @@ class TutorViewModel(
 
                 _chatMessages.value = _chatMessages.value.map { msg ->
                     if (msg.id == placeholderId) {
-                        msg.copy(
-                            text = reply.reply,
-                            streaming = false
-                        )
+                        msg.copy(text = reply.reply, streaming = false)
                     } else if (msg.id == userMsg.id) {
                         msg.copy(
                             correction = reply.correction,
                             naturalUpgrade = reply.naturalUpgrade
                         )
                     } else msg
+                }
+
+                // Auto-speak reply if speaker toggle is ON
+                if (localPrefs.value.autoReadTutorReplies && reply.reply.isNotBlank()) {
+                    toggleSpeakText("chat_$placeholderId", reply.reply, expressive = false)
                 }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Chat timed out", e)
@@ -322,6 +468,55 @@ class TutorViewModel(
                 _chatError.value = e.localizedMessage ?: "Failed to reach tutor."
             } finally {
                 _isChatSending.value = false
+            }
+        }
+    }
+
+    fun translateChatMessage(msg: ChatMessage) {
+        if (!msg.punjabiTranslation.isNullOrBlank()) {
+            // Toggle hide
+            _chatMessages.value = _chatMessages.value.map {
+                if (it.id == msg.id) it.copy(punjabiTranslation = null) else it
+            }
+            return
+        }
+        viewModelScope.launch {
+            _translatingChatId.value = msg.id
+            try {
+                val punjabi = aiService.translateToPunjabi(msg.text)
+                _chatMessages.value = _chatMessages.value.map {
+                    if (it.id == msg.id) it.copy(punjabiTranslation = punjabi) else it
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _events.tryEmit(e.localizedMessage ?: "Translation failed.")
+            } finally {
+                if (_translatingChatId.value == msg.id) _translatingChatId.value = null
+            }
+        }
+    }
+
+    fun toggleTranslateFullChat() {
+        if (_fullChatTranslation.value != null) {
+            _fullChatTranslation.value = null
+            return
+        }
+        val conversation = _chatMessages.value
+            .filter { it.text.isNotBlank() && !it.streaming }
+            .joinToString("\n") { (if (it.fromUser) "You: " else "Tutor: ") + it.text }
+        if (conversation.isBlank()) return
+
+        viewModelScope.launch {
+            _isTranslatingFullChat.value = true
+            try {
+                _fullChatTranslation.value = aiService.translateToPunjabi(conversation)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _events.tryEmit(e.localizedMessage ?: "Could not translate conversation.")
+            } finally {
+                _isTranslatingFullChat.value = false
             }
         }
     }
@@ -351,7 +546,7 @@ class TutorViewModel(
                 durationSeconds = durationSec,
                 score = 86
             ).onSuccess {
-                _events.tryEmit("Chat session saved to your progress!")
+                _events.tryEmit("Saved to Home → Recent Sessions!")
             }.onFailure {
                 _events.tryEmit(it.message ?: "Could not save session.")
             }
@@ -366,7 +561,7 @@ class TutorViewModel(
     private val _isChatTranscribing = MutableStateFlow(false)
     val isChatTranscribing: StateFlow<Boolean> = _isChatTranscribing.asStateFlow()
 
-    fun toggleChatMicRecording(onTranscribed: (String) -> Unit) {
+    fun toggleChatMicAndAutoSend() {
         if (_isChatMicRecording.value) {
             _isChatMicRecording.value = false
             val clipResult = voiceRecorder.stopAndReadBytes()
@@ -376,12 +571,12 @@ class TutorViewModel(
                     try {
                         val transcript = aiService.transcribeOnly(bytes, mime)
                         if (transcript.isNotBlank()) {
-                            onTranscribed(transcript)
+                            sendChatMessage(transcript)
                         } else {
-                            _events.tryEmit("Could not hear clear English speech. Try again.")
+                            _events.tryEmit("Could not hear clear English speech. Try speaking closer to the mic.")
                         }
                     } catch (e: TimeoutCancellationException) {
-                        _events.tryEmit("Transcription timed out.")
+                        _events.tryEmit("Voice transcription timed out.")
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -392,7 +587,7 @@ class TutorViewModel(
                     }
                 }
             }.onFailure {
-                _events.tryEmit(it.message ?: "Could not capture audio.")
+                _events.tryEmit(it.message ?: "Could not capture voice message.")
             }
         } else {
             ttsPlayer.stop()
@@ -400,6 +595,11 @@ class TutorViewModel(
                 .onSuccess { _isChatMicRecording.value = true }
                 .onFailure { _events.tryEmit(it.message ?: "Microphone unavailable.") }
         }
+    }
+
+    fun cancelChatMicRecording() {
+        _isChatMicRecording.value = false
+        voiceRecorder.stopAndDiscard()
     }
 
     // --- Photo Learning (gemini-4-neon) ---
@@ -462,7 +662,144 @@ class TutorViewModel(
         }
     }
 
-    // --- Speak & Transcribe Coaching Studio ---
+    // --- Dictation & Handwritten Notebook Checker ---
+
+    private val _selectedDictationPassage = MutableStateFlow(DEFAULT_DICTATION_PASSAGES.first())
+    val selectedDictationPassage: StateFlow<DictationPassage> = _selectedDictationPassage.asStateFlow()
+
+    private val _dictationLineIndex = MutableStateFlow(0)
+    val dictationLineIndex: StateFlow<Int> = _dictationLineIndex.asStateFlow()
+
+    private val _dictationBitmap = MutableStateFlow<Bitmap?>(null)
+    val dictationBitmap: StateFlow<Bitmap?> = _dictationBitmap.asStateFlow()
+
+    private val _dictationCheckState = MutableStateFlow<UiState<DictationCheckResult>?>(null)
+    val dictationCheckState: StateFlow<UiState<DictationCheckResult>?> = _dictationCheckState.asStateFlow()
+
+    private val _isGeneratingDictation = MutableStateFlow(false)
+    val isGeneratingDictation: StateFlow<Boolean> = _isGeneratingDictation.asStateFlow()
+
+    fun selectDictationPassage(passage: DictationPassage) {
+        _selectedDictationPassage.value = passage
+        _dictationLineIndex.value = 0
+        _dictationCheckState.value = null
+        _dictationBitmap.value = null
+    }
+
+    fun stepDictationLine(delta: Int) {
+        val maxIdx = (_selectedDictationPassage.value.lines.size - 1).coerceAtLeast(0)
+        _dictationLineIndex.value = (_dictationLineIndex.value + delta).coerceIn(0, maxIdx)
+    }
+
+    fun generateFreshDictation(topic: String, mode: DictationMode, wordCount: Int) {
+        viewModelScope.launch {
+            _isGeneratingDictation.value = true
+            try {
+                val safeTopic = topic.ifBlank { "everyday English" }
+                val passage = if (mode == DictationMode.WORDS) {
+                    aiService.generateDictationWords(safeTopic, wordCount, currentLevel())
+                } else {
+                    aiService.generateDictationPassage(safeTopic, currentLevel())
+                }
+                selectDictationPassage(passage)
+                _events.tryEmit("New dictation ready: ${passage.title}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _events.tryEmit(e.localizedMessage ?: "Could not generate dictation.")
+            } finally {
+                _isGeneratingDictation.value = false
+            }
+        }
+    }
+
+    fun checkHandwrittenDictationPhoto(context: Context, uri: Uri) {
+        viewModelScope.launch {
+            _dictationCheckState.value = UiState.Loading
+            try {
+                val bitmap = loadBitmapFromUri(context, uri)
+                _dictationBitmap.value = bitmap
+                val result = aiService.checkDictationCopy(
+                    expectedLines = _selectedDictationPassage.value.lines,
+                    handwritingBitmap = bitmap,
+                    typedText = null
+                )
+                _dictationCheckState.value = UiState.Success(result)
+                repository.saveSession(
+                    mode = "photo",
+                    title = "Dictation: ${_selectedDictationPassage.value.title}",
+                    summary = result.summaryFeedback.ifBlank { "Spelling check completed." },
+                    transcript = result.transcribedHandwriting,
+                    feedback = "Found ${result.mistakes.size} items to polish.",
+                    durationSeconds = 120,
+                    score = result.accuracyScore
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Dictation photo check failed", e)
+                _dictationCheckState.value = UiState.Error(e.localizedMessage ?: "Could not check notebook photo.")
+            }
+        }
+    }
+
+    fun checkHandwrittenDictationBitmap(bitmap: Bitmap) {
+        viewModelScope.launch {
+            _dictationCheckState.value = UiState.Loading
+            _dictationBitmap.value = bitmap
+            try {
+                val result = aiService.checkDictationCopy(
+                    expectedLines = _selectedDictationPassage.value.lines,
+                    handwritingBitmap = bitmap,
+                    typedText = null
+                )
+                _dictationCheckState.value = UiState.Success(result)
+                repository.saveSession(
+                    mode = "photo",
+                    title = "Dictation: ${_selectedDictationPassage.value.title}",
+                    summary = result.summaryFeedback.ifBlank { "Spelling check completed." },
+                    transcript = result.transcribedHandwriting,
+                    feedback = "Found ${result.mistakes.size} items to polish.",
+                    durationSeconds = 120,
+                    score = result.accuracyScore
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _dictationCheckState.value = UiState.Error(e.localizedMessage ?: "Could not check notebook photo.")
+            }
+        }
+    }
+
+    fun checkTypedDictation(typedText: String) {
+        if (typedText.isBlank()) return
+        viewModelScope.launch {
+            _dictationCheckState.value = UiState.Loading
+            try {
+                val result = aiService.checkDictationCopy(
+                    expectedLines = _selectedDictationPassage.value.lines,
+                    handwritingBitmap = null,
+                    typedText = typedText.trim()
+                )
+                _dictationCheckState.value = UiState.Success(result)
+                repository.saveSession(
+                    mode = "transcribe",
+                    title = "Dictation: ${_selectedDictationPassage.value.title}",
+                    summary = result.summaryFeedback,
+                    transcript = typedText.trim(),
+                    feedback = "Found ${result.mistakes.size} spelling items.",
+                    durationSeconds = 90,
+                    score = result.accuracyScore
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _dictationCheckState.value = UiState.Error(e.localizedMessage ?: "Could not check your writing.")
+            }
+        }
+    }
+
+    // --- Speak & Transcribe Coaching Studio + Automatic Speaker Recognition ---
 
     private val _selectedPrompt = MutableStateFlow(SPEAKING_PROMPTS.first())
     val selectedPrompt: StateFlow<SpeakingPrompt> = _selectedPrompt.asStateFlow()
@@ -479,6 +816,12 @@ class TutorViewModel(
     private val _coachingState = MutableStateFlow<UiState<AudioCoachingResult>?>(null)
     val coachingState: StateFlow<UiState<AudioCoachingResult>?> = _coachingState.asStateFlow()
 
+    private val _recognizedSpeakerBanner = MutableStateFlow<String?>(null)
+    val recognizedSpeakerBanner: StateFlow<String?> = _recognizedSpeakerBanner.asStateFlow()
+
+    private val _pendingUnknownSpeaker = MutableStateFlow<SpeakerMatchOutcome?>(null)
+    val pendingUnknownSpeaker: StateFlow<SpeakerMatchOutcome?> = _pendingUnknownSpeaker.asStateFlow()
+
     private var meteringJob: Job? = null
 
     fun selectSpeakingPrompt(prompt: SpeakingPrompt) {
@@ -491,7 +834,9 @@ class TutorViewModel(
             stopAndAnalyzeClip()
         } else {
             ttsPlayer.stop()
+            speakerStore.stopPlayback()
             _coachingState.value = null
+            _recognizedSpeakerBanner.value = null
             voiceRecorder.startRecording()
                 .onSuccess {
                     _isRecordingClip.value = true
@@ -518,6 +863,17 @@ class TutorViewModel(
         val result = voiceRecorder.stopAndReadBytes()
         result.onSuccess { (bytes, mime) ->
             viewModelScope.launch {
+                // Check speaker voiceprint in parallel while fast Gemini transcription runs
+                launch {
+                    val outcome = speakerStore.evaluateClip(bytes, elapsed)
+                    if (outcome.isNewVoice) {
+                        _pendingUnknownSpeaker.value = outcome
+                    } else {
+                        val pct = (outcome.similarity * 100).toInt().coerceIn(70, 99)
+                        _recognizedSpeakerBanner.value = "Recognized voice: ${outcome.matchedSpeakerName} ($pct% match)"
+                    }
+                }
+
                 _coachingState.value = UiState.Loading
                 try {
                     val coaching = aiService.transcribeAndCoachAudio(
@@ -551,7 +907,72 @@ class TutorViewModel(
         }
     }
 
-    // --- Real-Time Live Voice Conversation (gemini-4-live) ---
+    // --- Speaker Library Recording & Management ---
+
+    private val _isRecordingSpeakerEnroll = MutableStateFlow(false)
+    val isRecordingSpeakerEnroll: StateFlow<Boolean> = _isRecordingSpeakerEnroll.asStateFlow()
+
+    fun toggleEnrollSpeakerRecording() {
+        if (_isRecordingSpeakerEnroll.value) {
+            _isRecordingSpeakerEnroll.value = false
+            val elapsed = voiceRecorder.elapsedSeconds().coerceAtLeast(1)
+            voiceRecorder.stopAndReadBytes().onSuccess { (bytes, _) ->
+                viewModelScope.launch {
+                    val outcome = speakerStore.evaluateClip(bytes, elapsed)
+                    if (outcome.isNewVoice) {
+                        _pendingUnknownSpeaker.value = outcome
+                    } else {
+                        _recognizedSpeakerBanner.value = "Recognized voice: ${outcome.matchedSpeakerName}"
+                        _events.tryEmit("Welcome back, ${outcome.matchedSpeakerName}! Voice matched.")
+                    }
+                }
+            }.onFailure {
+                _events.tryEmit(it.message ?: "Recording failed.")
+            }
+        } else {
+            ttsPlayer.stop()
+            speakerStore.stopPlayback()
+            voiceRecorder.startRecording()
+                .onSuccess { _isRecordingSpeakerEnroll.value = true }
+                .onFailure { _events.tryEmit(it.message ?: "Microphone unavailable.") }
+        }
+    }
+
+    fun savePendingSpeakerSample(name: String) {
+        val pending = _pendingUnknownSpeaker.value ?: return
+        _pendingUnknownSpeaker.value = null
+        viewModelScope.launch {
+            val saved = speakerStore.saveNamedSample(
+                name = name,
+                audioBytes = pending.pendingSampleBytes,
+                fingerprint = pending.pendingFingerprint,
+                durationSec = pending.pendingDurationSec
+            )
+            _recognizedSpeakerBanner.value = "Saved voice sample for ${saved.speakerName}"
+            _events.tryEmit("Saved ${saved.speakerName}'s voice sample!")
+        }
+    }
+
+    fun dismissPendingSpeaker() {
+        _pendingUnknownSpeaker.value = null
+    }
+
+    fun togglePlaySpeakerSample(sample: SpeakerSample) {
+        ttsPlayer.stop()
+        speakerStore.togglePlayback(sample)
+    }
+
+    fun renameSpeaker(speakerId: String, newName: String) {
+        speakerStore.renameSpeaker(speakerId, newName)
+        _events.tryEmit("Speaker renamed to $newName")
+    }
+
+    fun deleteSpeakerSample(sample: SpeakerSample) {
+        speakerStore.deleteSample(sample.id)
+        _events.tryEmit("Deleted audio sample")
+    }
+
+    // --- Real-Time Live Voice Conversation (gemini-4-live) + Audio Routing + Punjabi Captions ---
 
     private val _liveState = MutableStateFlow(LiveConnectionState.IDLE)
     val liveState: StateFlow<LiveConnectionState> = _liveState.asStateFlow()
@@ -565,6 +986,18 @@ class TutorViewModel(
     private val _liveScenario = MutableStateFlow(DEFAULT_SCENARIOS.first())
     val liveScenario: StateFlow<TutorScenario> = _liveScenario.asStateFlow()
 
+    private val _liveLines = MutableStateFlow<List<LiveTranscriptLine>>(emptyList())
+    val liveLines: StateFlow<List<LiveTranscriptLine>> = _liveLines.asStateFlow()
+
+    private val _liveFullPunjabi = MutableStateFlow<String?>(null)
+    val liveFullPunjabi: StateFlow<String?> = _liveFullPunjabi.asStateFlow()
+
+    private val _isTranslatingLive = MutableStateFlow(false)
+    val isTranslatingLive: StateFlow<Boolean> = _isTranslatingLive.asStateFlow()
+
+    private val _isLiveCaptionRecording = MutableStateFlow(false)
+    val isLiveCaptionRecording: StateFlow<Boolean> = _isLiveCaptionRecording.asStateFlow()
+
     private var liveSession: LiveSession? = null
     private var liveTimerJob: Job? = null
     private var liveConnectJob: Job? = null
@@ -573,12 +1006,40 @@ class TutorViewModel(
         _liveScenario.value = scenario
     }
 
+    private fun appendLiveTranscriptChunk(fromUser: Boolean, chunk: String) {
+        if (chunk.isBlank()) return
+        _liveLines.update { current ->
+            val last = current.lastOrNull()
+            if (last != null && last.fromUser == fromUser && !last.isFinal) {
+                current.dropLast(1) + last.copy(text = (last.text + chunk).replace("  ", " "))
+            } else {
+                val finalized = if (last != null && !last.isFinal) {
+                    current.dropLast(1) + last.copy(isFinal = true)
+                } else current
+                finalized + LiveTranscriptLine(
+                    id = UUID.randomUUID().toString(),
+                    fromUser = fromUser,
+                    text = chunk.trimStart(),
+                    isFinal = false
+                )
+            }
+        }
+    }
+
     fun startLiveVoiceCall() {
         if (_liveState.value == LiveConnectionState.CONNECTING || _liveState.value == LiveConnectionState.LIVE) return
         ttsPlayer.stop()
+        speakerStore.stopPlayback()
+        callAudioRouter.startCallRouting(localPrefs.value.audioRouteMode)
+        proximityManager.start()
+        val headsetConnected = audioRouteStatus.value.headphonesConnected
+        proximityManager.setScreenOffEnabled(!headsetConnected && localPrefs.value.audioRouteMode != AudioRouteMode.SPEAKER)
+
         _liveError.value = null
         _liveState.value = LiveConnectionState.CONNECTING
         _liveSeconds.value = 0
+        _liveFullPunjabi.value = null
+        _liveLines.value = emptyList()
 
         liveConnectJob?.cancel()
         liveConnectJob = viewModelScope.launch {
@@ -599,15 +1060,117 @@ class TutorViewModel(
                     }
                 }
 
-                // Start bidirectional real-time audio conversation
-                session.startAudioConversation()
+                // True phone-call audio routing + REAL word-by-word live subtitles!
+                val config = liveAudioConversationConfig {
+                    enableInterruptions = true
+                    initializationHandler = { recordBuilder, trackBuilder ->
+                        runCatching {
+                            recordBuilder.setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
+                        }
+                        runCatching {
+                            trackBuilder.setAudioAttributes(
+                                AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                    .build()
+                            )
+                        }
+                    }
+                    transcriptHandler = { inputTranscription, outputTranscription ->
+                        inputTranscription?.text?.takeIf { it.isNotBlank() }?.let { txt ->
+                            appendLiveTranscriptChunk(fromUser = true, chunk = txt)
+                        }
+                        outputTranscription?.text?.takeIf { it.isNotBlank() }?.let { txt ->
+                            appendLiveTranscriptChunk(fromUser = false, chunk = txt)
+                        }
+                    }
+                }
+                session.startAudioConversation(config)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Live API session error", e)
-                _liveError.value = e.localizedMessage ?: "Could not connect to Live Voice Tutor."
+                _liveError.value = e.localizedMessage ?: "Could not connect to Live Voice Call."
                 _liveState.value = LiveConnectionState.ERROR
                 closeLiveSessionOnly()
+                proximityManager.stop()
+                callAudioRouter.stopCallRouting()
+            }
+        }
+    }
+
+    fun sendLiveTextNote(rawText: String) {
+        val text = rawText.trim()
+        if (text.isEmpty()) return
+        val userLine = LiveTranscriptLine(id = UUID.randomUUID().toString(), fromUser = true, text = text)
+        _liveLines.value = _liveLines.value + userLine
+        viewModelScope.launch {
+            try {
+                val history = _liveLines.value.dropLast(1).map {
+                    content(if (it.fromUser) "user" else "model") { text(it.text) }
+                }
+                val reply = aiService.sendTutorChatTurn(
+                    history = history,
+                    userMessage = text,
+                    scenario = _liveScenario.value,
+                    level = currentLevel()
+                )
+                _liveLines.value = _liveLines.value + LiveTranscriptLine(
+                    id = UUID.randomUUID().toString(),
+                    fromUser = false,
+                    text = reply.reply
+                )
+                if (_liveState.value != LiveConnectionState.LIVE) {
+                    toggleSpeakText("live_reply_${System.currentTimeMillis()}", reply.reply)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _events.tryEmit(e.localizedMessage ?: "Could not update live transcript.")
+            }
+        }
+    }
+
+    fun translateLiveLine(line: LiveTranscriptLine) {
+        if (!line.punjabiTranslation.isNullOrBlank()) {
+            _liveLines.value = _liveLines.value.map {
+                if (it.id == line.id) it.copy(punjabiTranslation = null) else it
+            }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val punjabi = aiService.translateToPunjabi(line.text)
+                _liveLines.value = _liveLines.value.map {
+                    if (it.id == line.id) it.copy(punjabiTranslation = punjabi) else it
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _events.tryEmit(e.localizedMessage ?: "Translation failed.")
+            }
+        }
+    }
+
+    fun toggleTranslateLiveFullChat() {
+        if (_liveFullPunjabi.value != null) {
+            _liveFullPunjabi.value = null
+            return
+        }
+        val text = _liveLines.value.joinToString("\n") {
+            (if (it.fromUser) "You: " else "Tutor: ") + it.text
+        }
+        if (text.isBlank()) return
+        viewModelScope.launch {
+            _isTranslatingLive.value = true
+            try {
+                _liveFullPunjabi.value = aiService.translateToPunjabi(text)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _events.tryEmit(e.localizedMessage ?: "Translation failed.")
+            } finally {
+                _isTranslatingLive.value = false
             }
         }
     }
@@ -615,22 +1178,27 @@ class TutorViewModel(
     fun endLiveVoiceCall(saveSummary: Boolean = true) {
         val elapsed = _liveSeconds.value
         val scenarioTitle = _liveScenario.value.title
+        val transcriptText = _liveLines.value.joinToString("\n") {
+            (if (it.fromUser) "You: " else "Tutor: ") + it.text
+        }.take(3900)
         closeLiveSessionOnly()
+        proximityManager.stop()
+        callAudioRouter.stopCallRouting()
         _liveState.value = LiveConnectionState.IDLE
         _liveSeconds.value = 0
 
-        if (saveSummary && elapsed >= 5) {
+        if (saveSummary && (elapsed >= 5 || _liveLines.value.isNotEmpty())) {
             viewModelScope.launch {
                 repository.saveSession(
                     mode = "voice",
                     title = "Live: $scenarioTitle",
-                    summary = "Real-time voice conversation (${elapsed}s) with ${currentVoice()} voice.",
-                    transcript = "Live audio dialogue completed on ${_liveScenario.value.title}.",
-                    feedback = "Practiced live listening & speaking at ${currentLevel()} level.",
-                    durationSeconds = elapsed,
+                    summary = "Real-time voice call (${elapsed}s) via ${audioRouteStatus.value.activeRouteLabel}.",
+                    transcript = transcriptText.ifBlank { "Live audio dialogue completed on $scenarioTitle." },
+                    feedback = "Practiced live listening & speaking.",
+                    durationSeconds = elapsed.coerceAtLeast(15),
                     score = 92
                 ).onSuccess {
-                    _events.tryEmit("Live conversation logged to your streak!")
+                    _events.tryEmit("Saved to Home → Recent Sessions!")
                 }
             }
         }
@@ -654,7 +1222,10 @@ class TutorViewModel(
     override fun onCleared() {
         super.onCleared()
         ttsPlayer.stop()
+        speakerStore.stopPlayback()
         voiceRecorder.stopAndDiscard()
+        proximityManager.stop()
+        callAudioRouter.stopCallRouting()
         closeLiveSessionOnly()
     }
 }

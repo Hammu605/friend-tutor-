@@ -15,16 +15,20 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.MicNone
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.RecordVoiceOver
+import androidx.compose.material.icons.outlined.SpatialAudioOff
 import androidx.compose.material.icons.rounded.Book
 import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.SpatialAudioOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -55,6 +59,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.appcheck.configureAppCheck
+import com.example.audio.CallAudioRouter
+import com.example.audio.CallProximityManager
+import com.example.audio.SpeakerProfileStore
 import com.example.audio.TtsAudioPlayer
 import com.example.audio.VoiceClipRecorder
 import com.example.auth.authStateFlow
@@ -63,13 +70,18 @@ import com.example.data.AppDestination
 import com.example.data.GeminiTutorService
 import com.example.data.TutorRepository
 import com.example.data.UiState
+import com.example.data.UserSettingsStore
 import com.example.ui.TutorViewModel
+import com.example.ui.components.NewSpeakerNameDialog
+import com.example.ui.components.WordDetailSheet
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ChatScreen
+import com.example.ui.screens.DictationScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LiveVoiceScreen
 import com.example.ui.screens.PhotoLearnScreen
 import com.example.ui.screens.ProfileSettingsSheet
+import com.example.ui.screens.SpeakerVoicesScreen
 import com.example.ui.screens.TranscribeScreen
 import com.example.ui.screens.VocabScreen
 import com.example.ui.theme.LinguaSparkTheme
@@ -115,12 +127,22 @@ private data class NavTab(
     val unselectedIcon: ImageVector
 )
 
-private val NAV_TABS = listOf(
+private val BOTTOM_NAV_TABS = listOf(
     NavTab(AppDestination.HOME, Icons.Rounded.Home, Icons.Outlined.Home),
     NavTab(AppDestination.VOICE, Icons.Rounded.RecordVoiceOver, Icons.Outlined.RecordVoiceOver),
     NavTab(AppDestination.CHAT, Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline),
+    NavTab(AppDestination.DICTATE, Icons.Rounded.EditNote, Icons.Outlined.EditNote),
+    NavTab(AppDestination.VOCAB, Icons.Rounded.Book, Icons.Outlined.Book)
+)
+
+private val RAIL_NAV_TABS = listOf(
+    NavTab(AppDestination.HOME, Icons.Rounded.Home, Icons.Outlined.Home),
+    NavTab(AppDestination.VOICE, Icons.Rounded.RecordVoiceOver, Icons.Outlined.RecordVoiceOver),
+    NavTab(AppDestination.CHAT, Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline),
+    NavTab(AppDestination.DICTATE, Icons.Rounded.EditNote, Icons.Outlined.EditNote),
     NavTab(AppDestination.PHOTO, Icons.Rounded.PhotoCamera, Icons.Outlined.PhotoCamera),
     NavTab(AppDestination.SPEAK, Icons.Rounded.Mic, Icons.Outlined.MicNone),
+    NavTab(AppDestination.SPEAKERS, Icons.Rounded.SpatialAudioOff, Icons.Outlined.SpatialAudioOff),
     NavTab(AppDestination.VOCAB, Icons.Rounded.Book, Icons.Outlined.Book)
 )
 
@@ -139,11 +161,19 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                 }
                 val databaseId = app.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(databaseId)
+                val callAudioRouter = CallAudioRouter(app.applicationContext)
+                val proximityManager = CallProximityManager(app.applicationContext) { nearEar ->
+                    callAudioRouter.onProximityChanged(nearEar)
+                }
                 TutorViewModel(
                     repository = TutorRepository(db),
                     aiService = GeminiTutorService(),
                     ttsPlayer = TtsAudioPlayer(app.applicationContext),
                     voiceRecorder = VoiceClipRecorder(app.applicationContext),
+                    callAudioRouter = callAudioRouter,
+                    proximityManager = proximityManager,
+                    speakerStore = SpeakerProfileStore(app.applicationContext),
+                    settingsStore = UserSettingsStore(app.applicationContext),
                     currentUserId = currentUserId
                 )
             }
@@ -165,6 +195,11 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
     val sessionsState by viewModel.sessionsState.collectAsStateWithLifecycle()
     val playingTtsKey by viewModel.playingTtsKey.collectAsStateWithLifecycle()
     val loadingTtsKey by viewModel.loadingTtsKey.collectAsStateWithLifecycle()
+    val localPrefs by viewModel.localPrefs.collectAsStateWithLifecycle()
+    val audioRouteStatus by viewModel.audioRouteStatus.collectAsStateWithLifecycle()
+    val savedSpeakerSamples by viewModel.savedSpeakerSamples.collectAsStateWithLifecycle()
+    val playingSpeakerSampleId by viewModel.playingSpeakerSampleId.collectAsStateWithLifecycle()
+    val wordLookupState by viewModel.wordLookupState.collectAsStateWithLifecycle()
 
     val selectedScenario by viewModel.selectedScenario.collectAsStateWithLifecycle()
     val chatMessages by viewModel.chatMessages.collectAsStateWithLifecycle()
@@ -172,20 +207,35 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
     val chatError by viewModel.chatError.collectAsStateWithLifecycle()
     val isChatMicRecording by viewModel.isChatMicRecording.collectAsStateWithLifecycle()
     val isChatTranscribing by viewModel.isChatTranscribing.collectAsStateWithLifecycle()
+    val translatingChatId by viewModel.translatingChatId.collectAsStateWithLifecycle()
+    val fullChatTranslation by viewModel.fullChatTranslation.collectAsStateWithLifecycle()
+    val isTranslatingFullChat by viewModel.isTranslatingFullChat.collectAsStateWithLifecycle()
 
     val liveState by viewModel.liveState.collectAsStateWithLifecycle()
     val liveError by viewModel.liveError.collectAsStateWithLifecycle()
     val liveSeconds by viewModel.liveSeconds.collectAsStateWithLifecycle()
     val liveScenario by viewModel.liveScenario.collectAsStateWithLifecycle()
+    val liveLines by viewModel.liveLines.collectAsStateWithLifecycle()
+    val liveFullPunjabi by viewModel.liveFullPunjabi.collectAsStateWithLifecycle()
+    val isTranslatingLive by viewModel.isTranslatingLive.collectAsStateWithLifecycle()
 
     val selectedPhotoBitmap by viewModel.selectedPhotoBitmap.collectAsStateWithLifecycle()
     val photoAnalysisState by viewModel.photoAnalysisState.collectAsStateWithLifecycle()
+
+    val selectedDictationPassage by viewModel.selectedDictationPassage.collectAsStateWithLifecycle()
+    val dictationLineIndex by viewModel.dictationLineIndex.collectAsStateWithLifecycle()
+    val dictationBitmap by viewModel.dictationBitmap.collectAsStateWithLifecycle()
+    val dictationCheckState by viewModel.dictationCheckState.collectAsStateWithLifecycle()
+    val isGeneratingDictation by viewModel.isGeneratingDictation.collectAsStateWithLifecycle()
 
     val selectedPrompt by viewModel.selectedPrompt.collectAsStateWithLifecycle()
     val isRecordingClip by viewModel.isRecordingClip.collectAsStateWithLifecycle()
     val recordingSeconds by viewModel.recordingSeconds.collectAsStateWithLifecycle()
     val recordingAmplitude by viewModel.recordingAmplitude.collectAsStateWithLifecycle()
     val coachingState by viewModel.coachingState.collectAsStateWithLifecycle()
+    val recognizedSpeakerBanner by viewModel.recognizedSpeakerBanner.collectAsStateWithLifecycle()
+    val pendingUnknownSpeaker by viewModel.pendingUnknownSpeaker.collectAsStateWithLifecycle()
+    val isRecordingSpeakerEnroll by viewModel.isRecordingSpeakerEnroll.collectAsStateWithLifecycle()
 
     val profile = (profileState as? UiState.Success)?.data
     val vocabCount = (vocabState as? UiState.Success)?.data?.size ?: 0
@@ -205,7 +255,7 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         containerColor = MaterialTheme.colorScheme.surface,
                         tonalElevation = 3.dp
                     ) {
-                        NAV_TABS.forEach { tab ->
+                        BOTTOM_NAV_TABS.forEach { tab ->
                             val selected = currentDestination == tab.destination
                             NavigationBarItem(
                                 selected = selected,
@@ -240,7 +290,7 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         containerColor = MaterialTheme.colorScheme.surface,
                         modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
                     ) {
-                        NAV_TABS.forEach { tab ->
+                        RAIL_NAV_TABS.forEach { tab ->
                             val selected = currentDestination == tab.destination
                             NavigationRailItem(
                                 selected = selected,
@@ -266,10 +316,11 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         sessionsState = sessionsState,
                         dailyWord = viewModel.dailyWord,
                         vocabCount = vocabCount,
+                        savedSpeakersCount = savedSpeakerSamples.size,
                         playingTtsKey = playingTtsKey,
                         loadingTtsKey = loadingTtsKey,
                         onNavigate = { currentDestination = it },
-                        onPlayText = { k, t -> viewModel.toggleSpeakText(k, t, expressive = true) },
+                        onPlayText = { k, t -> viewModel.toggleSpeakText(k, t, expressive = false) },
                         onSaveDailyWord = {
                             val w = viewModel.dailyWord
                             viewModel.saveVocabCard(
@@ -291,7 +342,12 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         elapsedSeconds = liveSeconds,
                         selectedScenario = liveScenario,
                         preferredVoice = profile?.preferredVoice ?: "Kore",
-                        level = profile?.level ?: "B1",
+                        audioRouteStatus = audioRouteStatus,
+                        liveLines = liveLines,
+                        liveFullPunjabi = liveFullPunjabi,
+                        isTranslatingLive = isTranslatingLive,
+                        playingTtsKey = playingTtsKey,
+                        loadingTtsKey = loadingTtsKey,
                         onSelectScenario = { viewModel.selectLiveScenario(it) },
                         onSelectVoice = { v ->
                             viewModel.updatePreferences(
@@ -300,25 +356,71 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                                 preferredVoice = v
                             )
                         },
+                        onPreviewVoice = { viewModel.previewVoice(it) },
+                        onSelectAudioRoute = { viewModel.setAudioRouteMode(it) },
+                        onRefreshAudioDevices = { viewModel.refreshAudioDevices() },
+                        onSendLiveNote = { viewModel.sendLiveTextNote(it) },
+                        onTranslateLine = { viewModel.translateLiveLine(it) },
+                        onToggleTranslateAll = { viewModel.toggleTranslateLiveFullChat() },
                         onStartCall = { viewModel.startLiveVoiceCall() },
                         onEndCall = { viewModel.endLiveVoiceCall(saveSummary = true) },
                         onBackHome = goHome
                     )
 
                     AppDestination.CHAT -> ChatScreen(
-                        selectedScenario = selectedScenario,
                         messages = chatMessages,
                         isSending = isChatSending,
                         errorText = chatError,
                         isMicRecording = isChatMicRecording,
                         isTranscribing = isChatTranscribing,
+                        autoReadEnabled = localPrefs.autoReadTutorReplies,
                         playingTtsKey = playingTtsKey,
                         loadingTtsKey = loadingTtsKey,
-                        onSelectScenario = { viewModel.selectScenario(it) },
+                        translatingChatId = translatingChatId,
+                        fullChatTranslation = fullChatTranslation,
+                        isTranslatingFullChat = isTranslatingFullChat,
                         onSendMessage = { viewModel.sendChatMessage(it) },
-                        onSaveSession = { viewModel.saveCurrentChatSession() },
-                        onToggleMic = { cb -> viewModel.toggleChatMicRecording(cb) },
-                        onPlayTts = { k, t -> viewModel.toggleSpeakText(k, t, expressive = true) },
+                        onToggleAutoRead = { viewModel.setAutoReadTutorReplies(it) },
+                        onTranslateMessage = { viewModel.translateChatMessage(it) },
+                        onToggleTranslateAll = { viewModel.toggleTranslateFullChat() },
+                        onWordTap = { word, ctx -> viewModel.lookupWord(word, ctx) },
+                        onToggleMicAndAutoSend = { viewModel.toggleChatMicAndAutoSend() },
+                        onCancelMic = { viewModel.cancelChatMicRecording() },
+                        onPlayTts = { k, t -> viewModel.toggleSpeakText(k, t, expressive = false) },
+                        onBackHome = goHome
+                    )
+
+                    AppDestination.DICTATE -> DictationScreen(
+                        selectedPassage = selectedDictationPassage,
+                        lineIndex = dictationLineIndex,
+                        playbackSpeed = localPrefs.ttsSpeed,
+                        handwritingBitmap = dictationBitmap,
+                        checkState = dictationCheckState,
+                        isGeneratingPassage = isGeneratingDictation,
+                        playingTtsKey = playingTtsKey,
+                        loadingTtsKey = loadingTtsKey,
+                        onSelectPassage = { viewModel.selectDictationPassage(it) },
+                        onSelectSpeed = { viewModel.setTtsSpeed(it) },
+                        onStepLine = { viewModel.stepDictationLine(it) },
+                        onGeneratePassage = { topic, mode, count ->
+                            viewModel.generateFreshDictation(topic, mode, count)
+                        },
+                        onPlayLine = { k, t ->
+                            viewModel.toggleSpeakText(k, t, expressive = false)
+                        },
+                        onPickPhotoUri = { uri -> viewModel.checkHandwrittenDictationPhoto(context, uri) },
+                        onCapturedBitmap = { bmp -> viewModel.checkHandwrittenDictationBitmap(bmp) },
+                        onCheckTypedText = { viewModel.checkTypedDictation(it) },
+                        onSaveMistakeWord = { word, tip ->
+                            viewModel.saveVocabCard(
+                                word = word,
+                                phonetic = "",
+                                partOfSpeech = "spelling",
+                                definition = tip.ifBlank { "Practice word from dictation." },
+                                example = "",
+                                source = "photo"
+                            )
+                        },
                         onBackHome = goHome
                     )
 
@@ -349,11 +451,25 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         recordingSeconds = recordingSeconds,
                         amplitude = recordingAmplitude,
                         coachingState = coachingState,
+                        recognizedSpeakerBanner = recognizedSpeakerBanner,
                         playingTtsKey = playingTtsKey,
                         loadingTtsKey = loadingTtsKey,
                         onSelectPrompt = { viewModel.selectSpeakingPrompt(it) },
                         onToggleRecord = { viewModel.toggleSpeakStudioRecording() },
-                        onPlayTts = { k, t -> viewModel.toggleSpeakText(k, t, expressive = true) },
+                        onPlayTts = { k, t -> viewModel.toggleSpeakText(k, t, expressive = false) },
+                        onOpenSpeakerVoices = { currentDestination = AppDestination.SPEAKERS },
+                        onBackHome = goHome
+                    )
+
+                    AppDestination.SPEAKERS -> SpeakerVoicesScreen(
+                        samples = savedSpeakerSamples,
+                        isRecordingEnroll = isRecordingSpeakerEnroll,
+                        recognizedBanner = recognizedSpeakerBanner,
+                        playingSampleId = playingSpeakerSampleId,
+                        onToggleRecordEnroll = { viewModel.toggleEnrollSpeakerRecording() },
+                        onTogglePlaySample = { viewModel.togglePlaySpeakerSample(it) },
+                        onRenameSpeaker = { id, name -> viewModel.renameSpeaker(id, name) },
+                        onDeleteSample = { viewModel.deleteSpeakerSample(it) },
                         onBackHome = goHome
                     )
 
@@ -364,6 +480,7 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         onPlayTts = { k, t -> viewModel.toggleSpeakText(k, t, expressive = false) },
                         onToggleStatus = { viewModel.toggleVocabStatus(it) },
                         onDeleteCard = { viewModel.deleteVocabCard(it) },
+                        onLoadStarterWords = { viewModel.loadStarterWords() },
                         onAddWord = { w, ph, pos, def, ex ->
                             viewModel.saveVocabCard(w, ph, pos, def, ex, source = "manual")
                         },
@@ -377,15 +494,52 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
     if (showSettingsSheet) {
         ProfileSettingsSheet(
             profile = profile,
+            localPrefs = localPrefs,
             onDismiss = { showSettingsSheet = false },
             onSave = { level, goal, voice ->
                 viewModel.updatePreferences(level, goal, voice)
             },
+            onToggleAutoRead = { viewModel.setAutoReadTutorReplies(it) },
+            onSelectTtsSpeed = { viewModel.setTtsSpeed(it) },
+            onSelectAudioRoute = { viewModel.setAudioRouteMode(it) },
+            onSaveCustomKeys = { a, v, ep -> viewModel.saveOptionalCustomKeys(a, v, ep) },
+            onOpenSpeakerVoices = { currentDestination = AppDestination.SPEAKERS },
             onSignOut = {
                 viewModel.stopSpeech()
                 viewModel.endLiveVoiceCall(saveSummary = false)
                 signOut(credentialManager = credentialManager, scope = scope)
             }
+        )
+    }
+
+    wordLookupState?.let { lookup ->
+        WordDetailSheet(
+            state = lookup,
+            playingTtsKey = playingTtsKey,
+            loadingTtsKey = loadingTtsKey,
+            onPlayTts = { k, t -> viewModel.toggleSpeakText(k, t, expressive = false) },
+            onSaveWord = { item ->
+                viewModel.saveVocabCard(
+                    word = item.word,
+                    phonetic = item.phonetic,
+                    partOfSpeech = item.partOfSpeech,
+                    definition = if (item.punjabiMeaning.isNotBlank()) {
+                        "${item.englishDefinition} (${item.punjabiMeaning})"
+                    } else {
+                        item.englishDefinition
+                    },
+                    example = item.example,
+                    source = "chat"
+                )
+            },
+            onDismiss = { viewModel.dismissWordLookup() }
+        )
+    }
+
+    if (pendingUnknownSpeaker != null) {
+        NewSpeakerNameDialog(
+            onSave = { name -> viewModel.savePendingSpeakerSample(name) },
+            onDismiss = { viewModel.dismissPendingSpeaker() }
         )
     }
 }

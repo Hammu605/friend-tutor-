@@ -5,6 +5,7 @@ import android.util.Log
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.AudioTranscriptionConfig
 import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.InlineDataPart
 import com.google.firebase.ai.type.LiveSession
@@ -122,11 +123,12 @@ class GeminiTutorService {
             },
             systemInstruction = content {
                 text(
-                    "You are LinguaSpark, an encouraging, articulate English tutor. " +
+                    "You are LinguaSpark, a warm, intelligent English tutor that feels like chatting with a real friend. " +
                         "Respond strictly matching the requested JSON schema. " +
-                        "Keep replies warm, concise, and tailored to the learner's CEFR level. " +
-                        "Always ask one gentle follow-up question to keep the learner speaking. " +
-                        "Only populate correction if there is a genuine grammar or phrasing improvement."
+                        "Automatically detect whatever topic or roleplay the learner brings up (job interview, coffee shop, travel, daily life, grammar check, etc.) and smoothly adapt right away—never ask them to change modes. " +
+                        "Keep replies natural, concise (1 to 3 sentences), and tailored to the learner's CEFR level. " +
+                        "Gently point out genuine grammar or phrasing mistakes in correction, and suggest a naturalUpgrade when helpful. " +
+                        "End with a friendly, natural follow-up question."
                 )
             }
         )
@@ -147,7 +149,7 @@ class GeminiTutorService {
         onPartialUpdate: (String) -> Unit = {}
     ): TutorChatReply {
         val contextualPrompt =
-            "Scenario: ${scenario.title} (${scenario.promptContext}). Learner CEFR level: $level.\n" +
+            "Learner CEFR level: $level. Auto-detect any topic shift (interview, travel, cafe, grammar, etc.) seamlessly.\n" +
                 "Learner says: $userMessage"
 
         val jsonString = runWithFallback(primaryChatModel, fallbackChatModel) { model ->
@@ -287,7 +289,7 @@ class GeminiTutorService {
         return Bitmap.createScaledBitmap(source, newW, newH, true)
     }
 
-    // --- 3. Audio Transcription & Pronunciation Coaching ---
+    // --- 3. Fast Audio Transcription & Pronunciation Coaching ---
 
     private val audioCoachingSchema = Schema.obj(
         properties = mapOf(
@@ -306,19 +308,20 @@ class GeminiTutorService {
             generationConfig = generationConfig {
                 responseMimeType = "application/json"
                 responseSchema = audioCoachingSchema
-                maxOutputTokens = 4096
+                maxOutputTokens = 2048
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = level
                 }
             }
         )
 
+    // Ultra-fast primary for noticeably snappier Speak & Transcribe turnaround
     private val primaryAudioModel by lazy {
-        buildAudioCoachingModel("gemini-4-hydrogen", ThinkingLevel.LOW)
+        buildAudioCoachingModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL)
     }
 
     private val fallbackAudioModel by lazy {
-        buildAudioCoachingModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL)
+        buildAudioCoachingModel("gemini-4-hydrogen", ThinkingLevel.LOW)
     }
 
     suspend fun transcribeAndCoachAudio(
@@ -328,7 +331,7 @@ class GeminiTutorService {
         level: String
     ): AudioCoachingResult {
         val promptText = buildString {
-            append("Transcribe this English learner's audio accurately verbatim, then coach them at CEFR level $level.")
+            append("Transcribe this English learner's audio verbatim and give concise, encouraging CEFR $level coaching.")
             if (!targetPrompt.isNullOrBlank()) {
                 append("\nPractice prompt: \"$targetPrompt\"")
             }
@@ -342,9 +345,7 @@ class GeminiTutorService {
             val buffer = StringBuilder()
             model.generateContentStream(prompt).collect { chunk ->
                 val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
-                }
+                if (!delta.isNullOrEmpty()) buffer.append(delta)
             }
             buffer.toString()
         }
@@ -377,15 +378,6 @@ class GeminiTutorService {
 
     private val primaryAudioModelText by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = generationConfig {
-                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
-            }
-        )
-    }
-
-    private val fallbackAudioModelText by lazy {
-        Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
             generationConfig = generationConfig {
                 thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
@@ -393,7 +385,280 @@ class GeminiTutorService {
         )
     }
 
-    // --- 4. Expressive Text-to-Speech (gemini-3.8-flash-tts -> gemini-3.8-flash-lite-tts) ---
+    private val fallbackAudioModelText by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
+            }
+        )
+    }
+
+    // --- 4. Punjabi Translation & Instant Word Dictionary ---
+
+    suspend fun translateToPunjabi(text: String): String {
+        val clean = text.trim().take(3500)
+        if (clean.isEmpty()) return ""
+        val prompt = "Translate the following English text into natural, easy-to-read Punjabi (Gurmukhi script). " +
+            "Return ONLY the Punjabi translation, preserving line breaks if present.\n\n$clean"
+        val response = runWithFallback(primaryAudioModelText, fallbackAudioModelText) { model ->
+            model.generateContent(prompt)
+        }
+        return response.text.orEmpty().trim()
+    }
+
+    private val wordLookupSchema = Schema.obj(
+        properties = mapOf(
+            "word" to Schema.string(description = "Clean English base word."),
+            "phonetic" to Schema.string(description = "IPA phonetic pronunciation."),
+            "partOfSpeech" to Schema.string(description = "noun, verb, adjective, adverb, or phrase."),
+            "englishDefinition" to Schema.string(description = "Very simple 1-sentence English definition."),
+            "punjabiMeaning" to Schema.string(description = "Clear Punjabi (Gurmukhi script) meaning of this word in context."),
+            "example" to Schema.string(description = "One short everyday English example sentence.")
+        )
+    )
+
+    private fun buildWordLookupModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = wordLookupSchema
+                maxOutputTokens = 1024
+                thinkingConfig = thinkingConfig { thinkingLevel = level }
+            }
+        )
+
+    private val primaryWordModel by lazy { buildWordLookupModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL) }
+    private val fallbackWordModel by lazy { buildWordLookupModel("gemini-4-hydrogen", ThinkingLevel.LOW) }
+
+    suspend fun lookupWordDetails(word: String, contextSentence: String, level: String): WordLookupResult {
+        val cleanWord = word.trim().take(60)
+        val prompt = "Explain the English word \"$cleanWord\" for a CEFR $level Punjabi-speaking learner. " +
+            "Context sentence: \"$contextSentence\". Return structured JSON matching the schema."
+        val jsonString = runWithFallback(primaryWordModel, fallbackWordModel) { model ->
+            val buf = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                buf.append(chunk.text.orEmpty())
+            }
+            buf.toString()
+        }
+        val json = JSONObject(jsonString)
+        return WordLookupResult(
+            word = json.optString("word").trim().ifBlank { cleanWord },
+            phonetic = json.optString("phonetic").trim(),
+            partOfSpeech = json.optString("partOfSpeech").trim().ifBlank { "word" },
+            englishDefinition = json.optString("englishDefinition").trim(),
+            punjabiMeaning = json.optString("punjabiMeaning").trim(),
+            example = json.optString("example").trim()
+        )
+    }
+
+    // --- 5. Dictation Passage Generator & Handwritten Copy Spelling Checker (gemini-4-neon) ---
+
+    private val dictationPassageSchema = Schema.obj(
+        properties = mapOf(
+            "title" to Schema.string(description = "Short 2-4 word title."),
+            "lines" to Schema.array(
+                items = Schema.string(),
+                description = "Exactly 3 clear, natural English sentences suitable for writing down line-by-line during dictation."
+            )
+        )
+    )
+
+    private val primaryDictationGenModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = dictationPassageSchema
+                maxOutputTokens = 1024
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
+            }
+        )
+    }
+
+    private val fallbackDictationGenModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = dictationPassageSchema
+                maxOutputTokens = 2048
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
+            }
+        )
+    }
+
+    suspend fun generateDictationPassage(topic: String, level: String): DictationPassage {
+        val prompt = "Create a fresh 3-line English dictation passage about \"$topic\" for CEFR level $level. " +
+            "Each sentence should be 8 to 15 words long with useful everyday spelling words."
+        val jsonString = runWithFallback(primaryDictationGenModel, fallbackDictationGenModel) { model ->
+            val buf = StringBuilder()
+            model.generateContentStream(prompt).collect { buf.append(it.text.orEmpty()) }
+            buf.toString()
+        }
+        val json = JSONObject(jsonString)
+        val arr = json.optJSONArray("lines")
+        val lines = buildList {
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val line = arr.optString(i).trim()
+                    if (line.isNotEmpty()) add(line)
+                }
+            }
+        }
+        require(lines.isNotEmpty()) { "Could not generate dictation lines." }
+        return DictationPassage(
+            id = "gen_${System.currentTimeMillis()}",
+            title = json.optString("title").trim().ifBlank { "Fresh Dictation" },
+            level = level,
+            lines = lines,
+            isWordList = false
+        )
+    }
+
+    suspend fun generateDictationWords(topic: String, count: Int, level: String): DictationPassage {
+        val safeCount = count.coerceIn(3, 15)
+        val prompt = "Create a fresh spelling dictation list of exactly $safeCount single English words about \"$topic\" " +
+            "for CEFR level $level. Put ONLY ONE single word per item in the lines array (no sentences, no numbers)."
+        val jsonString = runWithFallback(primaryDictationGenModel, fallbackDictationGenModel) { model ->
+            val buf = StringBuilder()
+            model.generateContentStream(prompt).collect { buf.append(it.text.orEmpty()) }
+            buf.toString()
+        }
+        val json = JSONObject(jsonString)
+        val arr = json.optJSONArray("lines")
+        val words = buildList {
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val word = arr.optString(i).trim().split(Regex("\\s+")).firstOrNull().orEmpty()
+                    if (word.isNotEmpty()) add(word.trim(',', '.', '!', '?'))
+                }
+            }
+        }
+        require(words.isNotEmpty()) { "Could not generate dictation words." }
+        return DictationPassage(
+            id = "words_${System.currentTimeMillis()}",
+            title = json.optString("title").trim().ifBlank { "$safeCount Practice Words" },
+            level = level,
+            lines = words.take(safeCount),
+            isWordList = true
+        )
+    }
+
+    private val dictationCheckSchema = Schema.obj(
+        properties = mapOf(
+            "accuracyScore" to Schema.integer(description = "Accuracy score from 0 to 100."),
+            "transcribedHandwriting" to Schema.string(description = "Exact text read from the learner's handwritten notebook photo or typed submission."),
+            "summaryFeedback" to Schema.string(description = "Warm 1-2 sentence coaching summary explaining spelling and punctuation progress."),
+            "mistakes" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "writtenWord" to Schema.string(description = "What the learner wrote (or '(missing)' if skipped)."),
+                        "correctWord" to Schema.string(description = "The exact correct English spelling or word."),
+                        "tip" to Schema.string(description = "Short friendly tip explaining the spelling or grammar fix.")
+                    )
+                ),
+                description = "List of spelling, punctuation, or missing-word mistakes found."
+            ),
+            "practiceWords" to Schema.array(
+                items = Schema.string(),
+                description = "Up to 6 misspelled or tricky English words for spelling drill practice."
+            )
+        )
+    )
+
+    private val primaryDictationCheckModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-neon",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = dictationCheckSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
+            }
+        )
+    }
+
+    private val fallbackDictationCheckModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = dictationCheckSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
+            }
+        )
+    }
+
+    suspend fun checkDictationCopy(
+        expectedLines: List<String>,
+        handwritingBitmap: Bitmap?,
+        typedText: String?
+    ): DictationCheckResult {
+        val expectedJoined = expectedLines.mapIndexed { i, l -> "${i + 1}. $l" }.joinToString("\n")
+        val prompt = content {
+            if (handwritingBitmap != null) {
+                image(scaleBitmapSafely(handwritingBitmap, maxDim = 1280))
+            }
+            text(
+                "You are a patient English spelling and dictation teacher.\n" +
+                    "Target passage dictated line by line:\n$expectedJoined\n\n" +
+                    (if (!typedText.isNullOrBlank()) "Learner typed text:\n$typedText\n\n" else "Carefully read the handwritten notebook photo.\n\n") +
+                    "Compare word by word for spelling mistakes, missing words, wrong tense, and punctuation. Return structured JSON."
+            )
+        }
+        val jsonString = runWithFallback(primaryDictationCheckModel, fallbackDictationCheckModel) { model ->
+            val buf = StringBuilder()
+            model.generateContentStream(prompt).collect { buf.append(it.text.orEmpty()) }
+            buf.toString()
+        }
+        val json = JSONObject(jsonString)
+        val mistakesArr = json.optJSONArray("mistakes")
+        val mistakes = buildList {
+            if (mistakesArr != null) {
+                for (i in 0 until mistakesArr.length()) {
+                    val m = mistakesArr.optJSONObject(i) ?: continue
+                    val correct = m.optString("correctWord").trim()
+                    if (correct.isNotEmpty()) {
+                        add(
+                            DictationMistake(
+                                writtenWord = m.optString("writtenWord").trim().ifBlank { "(missing)" },
+                                correctWord = correct,
+                                tip = m.optString("tip").trim()
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        val practiceArr = json.optJSONArray("practiceWords")
+        val practiceWords = buildList {
+            if (practiceArr != null) {
+                for (i in 0 until practiceArr.length()) {
+                    val w = practiceArr.optString(i).trim()
+                    if (w.isNotEmpty()) add(w)
+                }
+            }
+        }
+        return DictationCheckResult(
+            accuracyScore = json.optInt("accuracyScore", 80).coerceIn(0, 100),
+            transcribedHandwriting = json.optString("transcribedHandwriting").trim(),
+            summaryFeedback = json.optString("summaryFeedback").trim(),
+            mistakes = mistakes,
+            practiceWords = practiceWords.ifEmpty { mistakes.map { it.correctWord }.distinct().take(6) }
+        )
+    }
+
+    // --- 6. Fast Expressive Text-to-Speech (Cached + gemini-3.8-flash-lite-tts primary) ---
+
+    private val ttsCache = object : LinkedHashMap<String, GeneratedSpeechAudio>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, GeneratedSpeechAudio>?): Boolean {
+            return size > 40
+        }
+    }
 
     @OptIn(PublicPreviewAPI::class)
     private fun buildTtsModel(modelName: String, voiceName: String): GenerativeModel =
@@ -408,17 +673,23 @@ class GeminiTutorService {
     suspend fun synthesizeSpeech(
         text: String,
         voiceName: String,
-        expressive: Boolean = true
+        expressive: Boolean = false
     ): GeneratedSpeechAudio {
         val safeText = text.trim().take(1000)
         require(safeText.isNotEmpty()) { "Nothing to speak." }
-        val primaryName = if (expressive) "gemini-3.8-flash-tts" else "gemini-3.8-flash-lite-tts"
-        val fallbackName = "gemini-3.8-flash-lite-tts"
         val safeVoice = if (AVAILABLE_VOICES.any { it.name == voiceName }) voiceName else "Kore"
+        val cacheKey = "$safeVoice|$expressive|$safeText"
+        synchronized(ttsCache) {
+            ttsCache[cacheKey]?.let { return it }
+        }
+
+        // Prioritize ultra-fast flash-lite-tts by default for snappy playback speed
+        val primaryName = if (expressive) "gemini-3.8-flash-tts" else "gemini-3.8-flash-lite-tts"
+        val fallbackName = if (expressive) "gemini-3.8-flash-lite-tts" else "gemini-3.8-flash-tts"
 
         val primary = buildTtsModel(primaryName, safeVoice)
         val fallback = buildTtsModel(fallbackName, safeVoice)
-        val prompt = "Read this aloud naturally, warmly, and clearly as an English tutor:\n$safeText"
+        val prompt = "Read aloud clearly and naturally as an English tutor:\n$safeText"
 
         val response = runWithFallback(primary, fallback) { model ->
             model.generateContent(prompt)
@@ -427,16 +698,18 @@ class GeminiTutorService {
         val parts = response.candidates.firstOrNull()?.content?.parts.orEmpty()
         for (part in parts) {
             if (part is InlineDataPart && part.inlineData.isNotEmpty()) {
-                return GeneratedSpeechAudio(
+                val result = GeneratedSpeechAudio(
                     bytes = part.inlineData,
                     mimeType = part.mimeType
                 )
+                synchronized(ttsCache) { ttsCache[cacheKey] = result }
+                return result
             }
         }
         throw IllegalStateException("TTS model did not return audio bytes.")
     }
 
-    // --- 5. Real-Time Voice Conversation (gemini-4-live via Live API) ---
+    // --- 7. Real-Time Voice Conversation (gemini-4-live via Live API) ---
 
     @OptIn(PublicPreviewAPI::class)
     suspend fun connectLiveTutorSession(
@@ -450,11 +723,14 @@ class GeminiTutorService {
             generationConfig = liveGenerationConfig {
                 responseModality = ResponseModality.AUDIO
                 speechConfig = SpeechConfig(voice = Voice(safeVoice))
+                inputAudioTranscription = AudioTranscriptionConfig()
+                outputAudioTranscription = AudioTranscriptionConfig()
             },
             systemInstruction = content {
                 text(
                     "You are LinguaSpark, a warm, real-time English voice tutor. " +
                         "Scenario: ${scenario.title} — ${scenario.promptContext}. " +
+                        "If the learner switches topics naturally, follow their topic right away. " +
                         "Learner CEFR level: $level. " +
                         "Speak clearly at a natural learner-friendly pace in short conversational turns (1 to 3 sentences). " +
                         "Gently model better phrasing if the learner makes an error, then ask an encouraging follow-up question."
