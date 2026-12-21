@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -30,9 +31,12 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -55,9 +60,17 @@ import com.example.data.ChatMessage
 import com.example.ui.screens.chat.ChatComposerBar
 import com.example.ui.screens.chat.ChatMessageBubble
 
+private val QUICK_STARTERS = listOf(
+    "Practice a job interview",
+    "Order coffee politely",
+    "Check my daily routine",
+    "Teach me 3 useful idioms"
+)
+
 /**
  * Clean social-messaging style AI Tutor Chat.
- * No cluttered top scenario chips or mystery buttons — AI auto-adapts to any topic!
+ * Every tutor message bubble has its own Listen/Stop and Punjabi Translate button.
+ * The top bar only has clearly labeled Auto-Speak and Translate-All toggles.
  */
 @Composable
 fun ChatScreen(
@@ -107,93 +120,128 @@ fun ChatScreen(
             .background(MaterialTheme.colorScheme.background)
             .imePadding()
     ) {
-        // Minimal social-app style top bar (Avatar + Name + Online dot + Speaker + Translate)
+        // Minimal, crystal-clear social top bar (no overlap, clear labels)
         Surface(
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 2.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+            Column {
                 Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.RecordVoiceOver,
-                            contentDescription = "AI Tutor avatar",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = "English Tutor",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF16A34A))
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = "Online · Tap any word",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = { onToggleAutoRead(!autoReadEnabled) },
-                        modifier = Modifier.testTag("chat_autoread_toggle")
-                    ) {
-                        Icon(
-                            imageVector = if (autoReadEnabled) {
-                                Icons.AutoMirrored.Rounded.VolumeUp
-                            } else {
-                                Icons.AutoMirrored.Rounded.VolumeOff
-                            },
-                            contentDescription = if (autoReadEnabled) "Auto-speaker ON (tap to turn off)" else "Auto-speaker OFF (tap to turn on)",
-                            tint = if (autoReadEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(
-                        onClick = onToggleTranslateAll,
-                        enabled = !isTranslatingFullChat,
-                        modifier = Modifier.testTag("chat_translate_all_button")
-                    ) {
-                        if (isTranslatingFullChat) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        } else {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Icon(
-                                imageVector = Icons.Rounded.Translate,
-                                contentDescription = "Translate full chat to Punjabi",
-                                tint = if (fullChatTranslation != null) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
+                                imageVector = Icons.Rounded.RecordVoiceOver,
+                                contentDescription = "AI Tutor avatar",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(21.dp)
                             )
                         }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "English Tutor",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF16A34A))
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "Online · Tap any word",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        // Clearly labeled Auto-Speak chip so it's never confused with per-bubble Listen
+                        FilterChip(
+                            selected = autoReadEnabled,
+                            onClick = { onToggleAutoRead(!autoReadEnabled) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (autoReadEnabled) {
+                                        Icons.AutoMirrored.Rounded.VolumeUp
+                                    } else {
+                                        Icons.AutoMirrored.Rounded.VolumeOff
+                                    },
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = if (autoReadEnabled) "Auto ON" else "Auto",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            ),
+                            modifier = Modifier.testTag("chat_autoread_toggle")
+                        )
+
+                        FilterChip(
+                            selected = fullChatTranslation != null,
+                            onClick = onToggleTranslateAll,
+                            enabled = !isTranslatingFullChat,
+                            leadingIcon = {
+                                if (isTranslatingFullChat) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Translate,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            },
+                            label = {
+                                Text(
+                                    text = if (fullChatTranslation != null) "Hide" else "All ਪੰਜਾਬੀ",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            modifier = Modifier.testTag("chat_translate_all_button")
+                        )
                     }
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
             }
         }
 
@@ -246,11 +294,13 @@ fun ChatScreen(
             }
         }
 
+        // Clipped message feed so scrolled bubbles NEVER bleed over the top bar / status bar
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth(),
+                .fillMaxWidth()
+                .clipToBounds(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -266,6 +316,23 @@ fun ChatScreen(
                     onTranslate = { onTranslateMessage(msg) },
                     onWordTap = { word -> onWordTap(word, msg.text) }
                 )
+            }
+        }
+
+        // Helpful quick starters on a fresh chat
+        AnimatedVisibility(visible = messages.size <= 1 && draftText.isBlank()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(QUICK_STARTERS, key = { it }) { starter ->
+                    SuggestionChip(
+                        onClick = { onSendMessage(starter) },
+                        label = { Text(starter, maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("chat_starter_${starter.hashCode()}")
+                    )
+                }
             }
         }
 

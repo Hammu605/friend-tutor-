@@ -108,10 +108,13 @@ fun DictationScreen(
             }
         }
 
-        // Mode switcher: Single Words vs Sentences
+        // Mode switcher: Single Words vs Sentences (scrollable single-line row so 10 never wraps)
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DictationMode.entries.forEach { option ->
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(DictationMode.entries, key = { it.name }) { option ->
                     FilterChip(
                         selected = mode == option,
                         onClick = {
@@ -123,16 +126,16 @@ fun DictationScreen(
                             }
                             onSelectPassage(first)
                         },
-                        label = { Text(option.label) },
+                        label = { Text(option.label, maxLines = 1, softWrap = false) },
                         modifier = Modifier.testTag("dictation_mode_${option.name.lowercase()}")
                     )
                 }
                 if (mode == DictationMode.WORDS) {
-                    listOf(5, 10).forEach { count ->
+                    items(listOf(5, 10), key = { "count_$it" }) { count ->
                         FilterChip(
                             selected = wordCount == count,
                             onClick = { wordCount = count },
-                            label = { Text("$count") },
+                            label = { Text("$count words", maxLines = 1, softWrap = false) },
                             modifier = Modifier.testTag("dictation_count_$count")
                         )
                     }

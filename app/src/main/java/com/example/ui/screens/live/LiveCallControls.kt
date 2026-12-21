@@ -124,12 +124,6 @@ fun LiveCallControls(
                 Text("Start Live Call", style = MaterialTheme.typography.titleMedium)
             }
         }
-
-        Text(
-            text = "Saved automatically to Home → Recent Sessions",
-            style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.68f)
-        )
     }
 }
 

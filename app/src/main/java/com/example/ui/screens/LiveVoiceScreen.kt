@@ -93,6 +93,7 @@ fun LiveVoiceScreen(
     }
 
     val isActive = liveState == LiveConnectionState.LIVE
+    val showNearEarBlackout = isActive && audioRouteStatus.isNearEar && !audioRouteStatus.headphonesConnected && !audioRouteStatus.isSpeakerOn
 
     Box(
         modifier = modifier
@@ -100,13 +101,14 @@ fun LiveVoiceScreen(
             .imePadding()
             .background(Color.Black)
     ) {
+        // Wallpaper clearly visible across the screen (dark surface lives only inside LiveCaptionsPanel)
         Image(
             painter = painterResource(id = R.drawable.img_voice_studio),
             contentDescription = "Acoustic harmony background",
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
-                .alpha(if (isActive) 0.56f else 0.34f)
+                .alpha(if (isActive) 0.92f else 0.78f)
         )
         Box(
             modifier = Modifier
@@ -114,9 +116,9 @@ fun LiveVoiceScreen(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color.Black.copy(alpha = 0.80f),
-                            Color.Black.copy(alpha = 0.45f),
-                            Color.Black.copy(alpha = 0.90f)
+                            Color.Black.copy(alpha = 0.42f),
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.56f)
                         )
                     )
                 )
@@ -151,7 +153,7 @@ fun LiveVoiceScreen(
                 }
             }
 
-            // Large, generous real-time subtitle feed
+            // Large, generous real-time subtitle feed (only this card has dark background)
             LiveCaptionsPanel(
                 liveLines = liveLines,
                 liveFullPunjabi = liveFullPunjabi,
@@ -177,6 +179,15 @@ fun LiveVoiceScreen(
                     else permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                 },
                 onEndCall = onEndCall
+            )
+        }
+
+        // Software proximity screen-off backup strictly during an active ear-mode call
+        if (showNearEarBlackout) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
             )
         }
     }

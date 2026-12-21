@@ -20,6 +20,10 @@ import com.example.audio.VoiceClipRecorder
 import android.media.AudioAttributes
 import android.media.MediaRecorder
 import com.example.audio.CallProximityManager
+import com.example.audio.DeviceTtsFallback
+import com.example.audio.FishAudioClient
+import com.example.audio.FishAudioConfig
+import com.example.audio.FishVoiceModel
 import com.example.data.DictationMode
 import com.example.data.AudioCoachingResult
 import com.example.data.ChatMessage
@@ -61,6 +65,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -91,14 +96,33 @@ class TutorViewModel(
     private val speakerStore: SpeakerProfileStore,
     private val settingsStore: UserSettingsStore,
     private val currentUserId: String,
+    private val deviceTtsFallback: DeviceTtsFallback,
+    private val fishAudioClient: FishAudioClient = FishAudioClient(),
 ) : ViewModel() {
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 6)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
-    val playingTtsKey: StateFlow<String?> = ttsPlayer.playingKey
+    val playingTtsKey: StateFlow<String?> = combine(
+        ttsPlayer.playingKey,
+        deviceTtsFallback.playingKey
+    ) { cloudKey, localKey -> cloudKey ?: localKey }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
     private val _loadingTtsKey = MutableStateFlow<String?>(null)
     val loadingTtsKey: StateFlow<String?> = _loadingTtsKey.asStateFlow()
+
+    // Fish.audio settings state
+    private val _fishVoices = MutableStateFlow<List<FishVoiceModel>>(emptyList())
+    val fishVoices: StateFlow<List<FishVoiceModel>> = _fishVoices.asStateFlow()
+
+    private val _isLoadingFishVoices = MutableStateFlow(false)
+    val isLoadingFishVoices: StateFlow<Boolean> = _isLoadingFishVoices.asStateFlow()
+
+    private val _isTestingFishVoice = MutableStateFlow(false)
+    val isTestingFishVoice: StateFlow<Boolean> = _isTestingFishVoice.asStateFlow()
+
+    private val _fishStatusMessage = MutableStateFlow<String?>(null)
+    val fishStatusMessage: StateFlow<String?> = _fishStatusMessage.asStateFlow()
 
     val localPrefs: StateFlow<LocalTutorPreferences> = settingsStore.preferences
     val audioRouteStatus: StateFlow<AudioRouteStatus> = callAudioRouter.status
@@ -200,6 +224,7 @@ class TutorViewModel(
         val safe = speed.coerceIn(0.6f, 1.75f)
         settingsStore.setTtsSpeed(safe)
         ttsPlayer.updateSpeed(safe)
+        deviceTtsFallback.updateSpeed(safe)
     }
 
     fun setAudioRouteMode(mode: AudioRouteMode) {
@@ -213,29 +238,74 @@ class TutorViewModel(
         callAudioRouter.refreshDevices()
     }
 
-    fun previewVoice(voiceName: String) {
-        val key = "preview_$voiceName"
-        if (playingTtsKey.value == key) {
-            ttsPlayer.stop()
-            return
-        }
+    fun saveFishAudioConfig(config: FishAudioConfig, speed: Float) {
+        settingsStore.saveFishAudioConfig(config)
+        setTtsSpeed(speed)
+        _events.tryEmit(
+            if (config.enabled && config.apiKey.isNotBlank()) {
+                "Fish.audio enabled (${config.model})"
+            } else {
+                "Voice & Audio settings saved"
+            }
+        )
+    }
+
+    fun loadFishVoices(apiKey: String, language: String) {
         viewModelScope.launch {
-            _loadingTtsKey.value = key
+            _isLoadingFishVoices.value = true
+            _fishStatusMessage.value = "Loading $language voices..."
             try {
-                val audio = aiService.synthesizeSpeech(
-                    text = "Hello! I am $voiceName, your English tutor. Let's practice together.",
-                    voiceName = voiceName,
-                    expressive = false
-                )
-                ttsPlayer.playAudio(key, audio.bytes, audio.mimeType, speed = currentTtsSpeed())
+                val voices = fishAudioClient.loadVoices(apiKey, language)
+                _fishVoices.value = voices
+                _fishStatusMessage.value = if (voices.isEmpty()) {
+                    "No voices returned for $language."
+                } else {
+                    "Loaded ${voices.size} voices. Tap one to select!"
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _events.tryEmit(e.localizedMessage ?: "Could not preview $voiceName.")
+                _fishStatusMessage.value = e.message ?: "Could not load Fish.audio voices."
             } finally {
-                if (_loadingTtsKey.value == key) _loadingTtsKey.value = null
+                _isLoadingFishVoices.value = false
             }
         }
+    }
+
+    fun testFishVoice(config: FishAudioConfig, speed: Float) {
+        viewModelScope.launch {
+            _isTestingFishVoice.value = true
+            _fishStatusMessage.value = "Connecting to Fish.audio (${config.model})..."
+            try {
+                val (bytes, mime) = fishAudioClient.synthesizeSpeech(
+                    text = "Hello! This is a test of your Fish Audio English tutor voice.",
+                    config = config
+                )
+                deviceTtsFallback.stop()
+                ttsPlayer.playAudio("fish_test", bytes, mime, speed = speed)
+                _fishStatusMessage.value = "Playing Fish Audio • ${config.model} @ ${config.bitrateKbps}kbps"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _fishStatusMessage.value = e.message ?: "Fish.audio test failed."
+            } finally {
+                _isTestingFishVoice.value = false
+            }
+        }
+    }
+
+    fun previewVoice(voiceName: String) {
+        val key = "preview_$voiceName"
+        if (playingTtsKey.value == key) {
+            stopSpeech()
+            return
+        }
+        toggleSpeakText(
+            key = key,
+            text = "Hello! I am $voiceName, your English tutor. Let's practice together.",
+            expressive = false,
+            voiceOverride = voiceName
+        )
     }
 
     fun saveOptionalCustomKeys(audioKey: String, visionKey: String, audioEndpoint: String) {
@@ -300,34 +370,58 @@ class TutorViewModel(
         key: String,
         text: String,
         expressive: Boolean = false,
-        speedOverride: Float? = null
+        speedOverride: Float? = null,
+        voiceOverride: String? = null
     ) {
         if (playingTtsKey.value == key) {
-            ttsPlayer.stop()
+            stopSpeech()
             return
         }
+        val cleanText = text.trim()
+        if (cleanText.isEmpty()) return
+        val speed = speedOverride ?: currentTtsSpeed()
+        val fishConfig = localPrefs.value.fishAudio
+        val useFish = fishConfig.enabled && fishConfig.apiKey.isNotBlank() && voiceOverride == null
+
         viewModelScope.launch {
             _loadingTtsKey.value = key
             try {
-                val audio = aiService.synthesizeSpeech(
-                    text = text,
-                    voiceName = currentVoice(),
-                    expressive = expressive
-                )
-                ttsPlayer.playAudio(
-                    key = key,
-                    bytes = audio.bytes,
-                    mimeType = audio.mimeType,
-                    speed = speedOverride ?: currentTtsSpeed()
-                )
+                if (useFish) {
+                    val (bytes, mime) = fishAudioClient.synthesizeSpeech(cleanText, fishConfig)
+                    deviceTtsFallback.stop()
+                    ttsPlayer.playAudio(key = key, bytes = bytes, mimeType = mime, speed = speed)
+                } else {
+                    val audio = aiService.synthesizeSpeech(
+                        text = cleanText,
+                        voiceName = voiceOverride ?: currentVoice(),
+                        expressive = expressive
+                    )
+                    deviceTtsFallback.stop()
+                    ttsPlayer.playAudio(
+                        key = key,
+                        bytes = audio.bytes,
+                        mimeType = audio.mimeType,
+                        speed = speed
+                    )
+                }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "TTS timed out", e)
-                _events.tryEmit("Speech synthesis timed out. Please try again.")
+                deviceTtsFallback.speak(key, cleanText, speed)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "TTS failed", e)
-                _events.tryEmit(e.localizedMessage ?: "Could not generate speech audio.")
+                val msg = e.localizedMessage.orEmpty()
+                val isQuota = msg.contains("quota", ignoreCase = true) ||
+                    msg.contains("rate", ignoreCase = true) ||
+                    msg.contains("429")
+                Log.w(TAG, "Cloud TTS failed (quota=$isQuota), falling back to device TTS", e)
+                ttsPlayer.stop()
+                deviceTtsFallback.speak(key, cleanText, speed)
+                if (useFish) {
+                    _events.tryEmit("Fish.audio unavailable — using device voice.")
+                } else if (isQuota) {
+                    _events.tryEmit("Daily cloud voice limit reached — using device voice. Add Fish.audio key in Settings for studio voice.")
+                }
             } finally {
                 if (_loadingTtsKey.value == key) {
                     _loadingTtsKey.value = null
@@ -338,6 +432,7 @@ class TutorViewModel(
 
     fun stopSpeech() {
         ttsPlayer.stop()
+        deviceTtsFallback.stop()
     }
 
     // --- Word Tap Dictionary Popup (English + Punjabi) ---
@@ -1222,6 +1317,7 @@ class TutorViewModel(
     override fun onCleared() {
         super.onCleared()
         ttsPlayer.stop()
+        deviceTtsFallback.shutdown()
         speakerStore.stopPlayback()
         voiceRecorder.stopAndDiscard()
         proximityManager.stop()

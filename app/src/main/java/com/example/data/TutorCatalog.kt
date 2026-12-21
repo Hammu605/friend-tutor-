@@ -134,14 +134,55 @@ val DEFAULT_WORD_DICTATION_SETS = listOf(
 )
 
 val STARTER_VOCAB_PACK = listOf(
+    // Core Confidence & Learning
     StarterVocabSeed("confident", "/ˈkɒn.fɪ.dənt/", "adjective", "Feeling sure about your own ability to do something well.", "Daily speaking makes you more confident in English."),
     StarterVocabSeed("improve", "/ɪmˈpruːv/", "verb", "To become better or make something better over time.", "Listening carefully helps improve your pronunciation."),
-    StarterVocabSeed("convenient", "/kənˈviː.ni.ənt/", "adjective", "Easy to use, suitable, or fitting well with your schedule.", "Is tomorrow morning convenient for a quick call?"),
-    StarterVocabSeed("feedback", "/ˈfiːd.bæk/", "noun", "Helpful comments telling you what you did well or can fix.", "Thank you for the clear feedback on my spelling."),
-    StarterVocabSeed("schedule", "/ˈskɛdʒ.uːl/", "noun", "A plan showing times when tasks or meetings happen.", "My study schedule includes ten minutes of dictation."),
+    StarterVocabSeed("fluent", "/ˈfluː.ənt/", "adjective", "Able to speak or write a language smoothly and easily.", "Consistent practice helps you become a fluent speaker."),
+    StarterVocabSeed("practice", "/ˈpræk.tɪs/", "verb", "To do something regularly so you get better at it.", "I practice English speaking for fifteen minutes every morning."),
+    StarterVocabSeed("pronunciation", "/prəˌnʌn.siˈeɪ.ʃən/", "noun", "The way a word is spoken correctly.", "Her English pronunciation is very clear and easy to follow."),
+    StarterVocabSeed("curious", "/ˈkjʊə.ri.əs/", "adjective", "Eager to know or learn something new.", "Staying curious helps you pick up new words faster."),
+    StarterVocabSeed("consistent", "/kənˈsɪs.tənt/", "adjective", "Doing something regularly without giving up.", "Consistent effort brings real progress every week."),
+    StarterVocabSeed("patient", "/ˈpeɪ.ʃənt/", "adjective", "Able to stay calm while waiting or learning slowly.", "Be patient with yourself while learning a new language."),
+    // Daily Life & Conversation
+    StarterVocabSeed("convenient", "/kənˈviː.ni.ənt/", "adjective", "Easy to use or fitting well with your schedule.", "Is tomorrow morning convenient for a quick call?"),
     StarterVocabSeed("appreciate", "/əˈpriː.ʃi.eɪt/", "verb", "To be grateful for something or recognize its value.", "I really appreciate your patience while I speak."),
     StarterVocabSeed("describe", "/dɪˈskraɪb/", "verb", "To say what someone or something looks, feels, or sounds like.", "Can you describe your favorite place in three sentences?"),
-    StarterVocabSeed("fluent", "/ˈfluː.ənt/", "adjective", "Able to speak or write a language smoothly and easily.", "Consistent practice helps you become a fluent speaker.")
+    StarterVocabSeed("definitely", "/ˈdɛf.ɪ.nət.li/", "adverb", "Without any doubt; for sure.", "I will definitely join the call on Friday."),
+    StarterVocabSeed("comfortable", "/ˈkʌm.fər.tə.bəl/", "adjective", "Feeling relaxed, safe, and free from worry.", "This chair is really comfortable for reading."),
+    StarterVocabSeed("reliable", "/rɪˈlaɪ.ə.bəl/", "adjective", "Someone or something you can always trust and depend on.", "She is a reliable friend who always keeps her promises."),
+    StarterVocabSeed("polite", "/pəˈlaɪt/", "adjective", "Showing good manners and respect to others.", "Using 'please' and 'thank you' sounds polite in English."),
+    StarterVocabSeed("explain", "/ɪkˈspleɪn/", "verb", "To make an idea or situation clear and easy to understand.", "Could you explain that sentence in simpler words?"),
+    StarterVocabSeed("prefer", "/prɪˈfɜːr/", "verb", "To like one thing more than another.", "I prefer warm tea over cold coffee in the morning."),
+    StarterVocabSeed("recommend", "/ˌrɛk.əˈmɛnd/", "verb", "To suggest something good for someone else to try.", "Can you recommend a good restaurant nearby?"),
+    StarterVocabSeed("remember", "/rɪˈmɛm.bər/", "verb", "To keep something in your mind and not forget it.", "Please remember to bring your notebook tomorrow."),
+    StarterVocabSeed("decision", "/dɪˈsɪʒ.ən/", "noun", "A choice made after thinking carefully.", "Moving to a new city was a big decision."),
+    // Work, Study & Interviews
+    StarterVocabSeed("feedback", "/ˈfiːd.bæk/", "noun", "Helpful comments telling you what you did well or can fix.", "Thank you for the clear feedback on my spelling."),
+    StarterVocabSeed("schedule", "/ˈskɛdʒ.uːl/", "noun", "A plan showing times when tasks or meetings happen.", "My study schedule includes ten minutes of dictation."),
+    StarterVocabSeed("experience", "/ɪkˈspɪə.ri.əns/", "noun", "Knowledge or skill gained by doing something over time.", "I have three years of customer service experience."),
+    StarterVocabSeed("opportunity", "/ˌɒp.əˈtjuː.nə.ti/", "noun", "A good chance to do or achieve something meaningful.", "This job is a great opportunity to grow my career."),
+    StarterVocabSeed("responsible", "/rɪˈspɒn.sə.bəl/", "adjective", "Having a duty to take care of something or do it well.", "He is responsible for organizing the weekly meetings."),
+    StarterVocabSeed("deadline", "/ˈdɛd.laɪn/", "noun", "The final time or date by which a task must be finished.", "We finished the project right before the deadline."),
+    StarterVocabSeed("colleague", "/ˈkɒl.iːɡ/", "noun", "A person who works with you in the same place.", "My colleague helped me prepare for the interview."),
+    StarterVocabSeed("achieve", "/əˈtʃiːv/", "verb", "To successfully reach a goal through hard work.", "You can achieve anything with steady daily focus."),
+    StarterVocabSeed("solution", "/səˈluː.ʃən/", "noun", "A way to solve a problem or answer a difficult question.", "Let's work together to find the best solution."),
+    StarterVocabSeed("detail", "/ˈdiː.teɪl/", "noun", "A small, individual part or fact about something.", "Please share every important detail in your email."),
+    // Travel & Outings
+    StarterVocabSeed("luggage", "/ˈlʌɡ.ɪdʒ/", "noun", "Bags and suitcases carried while traveling.", "I packed my luggage the night before the flight."),
+    StarterVocabSeed("destination", "/ˌdɛs.tɪˈneɪ.ʃən/", "noun", "The place where someone is traveling to.", "Our final destination is just two hours away."),
+    StarterVocabSeed("reservation", "/ˌrɛz.əˈveɪ.ʃən/", "noun", "A booking made in advance for a seat, table, or room.", "I have a dinner reservation under the name Singh."),
+    StarterVocabSeed("directions", "/dɪˈrɛk.ʃənz/", "noun", "Instructions explaining how to get to a place.", "Excuse me, could you give me directions to the station?"),
+    StarterVocabSeed("receipt", "/rɪˈsiːt/", "noun", "A printed slip showing proof that you paid for something.", "Could I please have a receipt for my purchase?"),
+    StarterVocabSeed("available", "/əˈveɪ.lə.bəl/", "adjective", "Free to use, ready, or not busy.", "Are any window seats available on the morning train?"),
+    // Feelings, Mindset & Useful Verbs
+    StarterVocabSeed("grateful", "/ˈɡreɪt.fəl/", "adjective", "Feeling thankful for someone's help or kindness.", "I am truly grateful for your support today."),
+    StarterVocabSeed("excited", "/ɪkˈsaɪ.tɪd/", "adjective", "Feeling very happy and eager about something happening soon.", "I'm excited to start my new course next week."),
+    StarterVocabSeed("nervous", "/ˈnɜː.vəs/", "adjective", "Feeling slightly worried or anxious before something important.", "It's normal to feel nervous before your first interview."),
+    StarterVocabSeed("encourage", "/ɪnˈkʌr.ɪdʒ/", "verb", "To give someone support, hope, or confidence.", "Good teachers always encourage students to keep trying."),
+    StarterVocabSeed("consider", "/kənˈsɪd.ər/", "verb", "To think carefully about something before deciding.", "Please consider taking a short break when you feel tired."),
+    StarterVocabSeed("manage", "/ˈmæn.ɪdʒ/", "verb", "To handle a task or succeed in doing something difficult.", "She manages her work and study time very well."),
+    StarterVocabSeed("actually", "/ˈæk.tʃu.ə.li/", "adverb", "Used to share the true fact or politely correct something.", "Actually, I live twenty minutes from the airport."),
+    StarterVocabSeed("necessary", "/ˈnɛs.ə.sər.i/", "adjective", "Needed in order to achieve something; essential.", "Daily listening is necessary to speak naturally.")
 )
 
 val DAILY_WORDS = listOf(

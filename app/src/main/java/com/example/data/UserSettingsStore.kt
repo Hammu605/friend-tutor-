@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import com.example.audio.AudioRouteMode
+import com.example.audio.FishAudioConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -13,12 +14,13 @@ data class LocalTutorPreferences(
     val customAudioApiKey: String = "",
     val customVisionApiKey: String = "",
     val customAudioEndpoint: String = "",
+    val fishAudio: FishAudioConfig = FishAudioConfig(),
     val starterWordsSeeded: Boolean = false,
 )
 
 /**
- * Private device-local preferences for playback controls and optional user-entered API keys.
- * Built-in Firebase AI Logic needs NO key; optional keys entered here never leave this device.
+ * Private device-local preferences for playback controls and optional user-entered API keys
+ * (including Fish.audio TTS config). Keys entered here never leave this device.
  */
 class UserSettingsStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(
@@ -32,13 +34,24 @@ class UserSettingsStore(context: Context) {
     private fun readPrefs(): LocalTutorPreferences {
         val routeRaw = prefs.getString("audio_route_mode", AudioRouteMode.AUTO.name)
         val route = AudioRouteMode.entries.firstOrNull { it.name == routeRaw } ?: AudioRouteMode.AUTO
+        val fishConfig = FishAudioConfig(
+            apiKey = prefs.getString("fish_api_key", "").orEmpty(),
+            enabled = prefs.getBoolean("fish_enabled", false),
+            model = prefs.getString("fish_model", "s2.1-pro-free").orEmpty().ifBlank { "s2.1-pro-free" },
+            language = prefs.getString("fish_language", "All").orEmpty().ifBlank { "All" },
+            bitrateKbps = prefs.getInt("fish_bitrate_kbps", 64).coerceIn(64, 192),
+            voiceId = prefs.getString("fish_voice_id", "").orEmpty(),
+            voiceTitle = prefs.getString("fish_voice_title", "").orEmpty(),
+            gender = prefs.getString("fish_gender", "Female").orEmpty().ifBlank { "Female" }
+        )
         return LocalTutorPreferences(
             autoReadTutorReplies = prefs.getBoolean("auto_read_tutor", false),
-            ttsSpeed = prefs.getFloat("tts_speed", 1.0f).coerceIn(0.75f, 1.5f),
+            ttsSpeed = prefs.getFloat("tts_speed", 1.0f).coerceIn(0.6f, 1.75f),
             audioRouteMode = route,
             customAudioApiKey = prefs.getString("custom_audio_api_key", "").orEmpty(),
             customVisionApiKey = prefs.getString("custom_vision_api_key", "").orEmpty(),
             customAudioEndpoint = prefs.getString("custom_audio_endpoint", "").orEmpty(),
+            fishAudio = fishConfig,
             starterWordsSeeded = prefs.getBoolean("starter_words_seeded", false)
         )
     }
@@ -49,7 +62,7 @@ class UserSettingsStore(context: Context) {
     }
 
     fun setTtsSpeed(speed: Float) {
-        val safe = speed.coerceIn(0.75f, 1.5f)
+        val safe = speed.coerceIn(0.6f, 1.75f)
         prefs.edit().putFloat("tts_speed", safe).apply()
         _prefsFlow.value = _prefsFlow.value.copy(ttsSpeed = safe)
     }
@@ -57,6 +70,31 @@ class UserSettingsStore(context: Context) {
     fun setAudioRouteMode(mode: AudioRouteMode) {
         prefs.edit().putString("audio_route_mode", mode.name).apply()
         _prefsFlow.value = _prefsFlow.value.copy(audioRouteMode = mode)
+    }
+
+    fun saveFishAudioConfig(config: FishAudioConfig) {
+        val clean = config.copy(
+            apiKey = config.apiKey.trim(),
+            model = config.model.trim().ifBlank { "s2.1-pro-free" },
+            language = config.language.ifBlank { "All" },
+            bitrateKbps = config.bitrateKbps.coerceIn(64, 192),
+            voiceId = config.voiceId.trim(),
+            voiceTitle = config.voiceTitle.trim(),
+            gender = config.gender.ifBlank { "Female" }
+        )
+        prefs.edit()
+            .putString("fish_api_key", clean.apiKey)
+            .putBoolean("fish_enabled", clean.enabled && clean.apiKey.isNotEmpty())
+            .putString("fish_model", clean.model)
+            .putString("fish_language", clean.language)
+            .putInt("fish_bitrate_kbps", clean.bitrateKbps)
+            .putString("fish_voice_id", clean.voiceId)
+            .putString("fish_voice_title", clean.voiceTitle)
+            .putString("fish_gender", clean.gender)
+            .apply()
+        _prefsFlow.value = _prefsFlow.value.copy(
+            fishAudio = clean.copy(enabled = clean.enabled && clean.apiKey.isNotEmpty())
+        )
     }
 
     fun saveOptionalCustomKeys(audioKey: String, visionKey: String, audioEndpoint: String) {

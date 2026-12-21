@@ -283,13 +283,20 @@ class TutorRepository(
         return try {
             val uid = requireUserId()
             docPath = "users/$uid/vocab"
-            val existingSnap = vocabCol(uid).limit(1).get().await()
+            val existingSnap = vocabCol(uid).get().await()
             if (onlyIfEmpty && !existingSnap.isEmpty) {
+                return Result.success(0)
+            }
+            val existingWords = existingSnap.documents
+                .mapNotNull { it.getString("word")?.trim()?.lowercase() }
+                .toSet()
+            val toAdd = STARTER_VOCAB_PACK.filter { it.word.trim().lowercase() !in existingWords }
+            if (toAdd.isEmpty()) {
                 return Result.success(0)
             }
             var added = 0
             val batch = db.batch()
-            STARTER_VOCAB_PACK.forEach { seed ->
+            toAdd.forEach { seed ->
                 val ref = vocabCol(uid).document()
                 val payload = mapOf(
                     "userId" to uid,

@@ -689,10 +689,8 @@ class GeminiTutorService {
 
         val primary = buildTtsModel(primaryName, safeVoice)
         val fallback = buildTtsModel(fallbackName, safeVoice)
-        val prompt = "Read aloud clearly and naturally as an English tutor:\n$safeText"
-
         val response = runWithFallback(primary, fallback) { model ->
-            model.generateContent(prompt)
+            model.generateContent(safeText)
         }
 
         val parts = response.candidates.firstOrNull()?.content?.parts.orEmpty()

@@ -68,6 +68,7 @@ fun ProfileSettingsSheet(
     onSelectTtsSpeed: (Float) -> Unit,
     onSelectAudioRoute: (AudioRouteMode) -> Unit,
     onSaveCustomKeys: (audioKey: String, visionKey: String, audioEndpoint: String) -> Unit,
+    onOpenVoiceAudio: () -> Unit,
     onOpenSpeakerVoices: () -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -237,6 +238,25 @@ fun ProfileSettingsSheet(
                     onValueChange = { goal = it },
                     valueRange = 5f..60f,
                     steps = 10
+                )
+            }
+
+            Button(
+                onClick = {
+                    onDismiss()
+                    onOpenVoiceAudio()
+                },
+                shape = RoundedCornerShape(50),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("settings_open_fish_audio_button")
+            ) {
+                Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    if (localPrefs.fishAudio.enabled) "Voice & Audio (Fish.audio ON)"
+                    else "Voice & Audio (Set Fish.audio API)"
                 )
             }
 

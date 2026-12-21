@@ -7,7 +7,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -50,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
@@ -61,6 +65,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.appcheck.configureAppCheck
 import com.example.audio.CallAudioRouter
 import com.example.audio.CallProximityManager
+import com.example.audio.DeviceTtsFallback
 import com.example.audio.SpeakerProfileStore
 import com.example.audio.TtsAudioPlayer
 import com.example.audio.VoiceClipRecorder
@@ -84,6 +89,7 @@ import com.example.ui.screens.ProfileSettingsSheet
 import com.example.ui.screens.SpeakerVoicesScreen
 import com.example.ui.screens.TranscribeScreen
 import com.example.ui.screens.VocabScreen
+import com.example.ui.screens.VoiceAudioSettingsSheet
 import com.example.ui.theme.LinguaSparkTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -174,7 +180,8 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                     proximityManager = proximityManager,
                     speakerStore = SpeakerProfileStore(app.applicationContext),
                     settingsStore = UserSettingsStore(app.applicationContext),
-                    currentUserId = currentUserId
+                    currentUserId = currentUserId,
+                    deviceTtsFallback = DeviceTtsFallback(app.applicationContext)
                 )
             }
         }
@@ -189,6 +196,7 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
 
     var currentDestination by remember { mutableStateOf(AppDestination.HOME) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var showVoiceAudioSheet by remember { mutableStateOf(false) }
 
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
     val vocabState by viewModel.vocabState.collectAsStateWithLifecycle()
@@ -196,6 +204,10 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
     val playingTtsKey by viewModel.playingTtsKey.collectAsStateWithLifecycle()
     val loadingTtsKey by viewModel.loadingTtsKey.collectAsStateWithLifecycle()
     val localPrefs by viewModel.localPrefs.collectAsStateWithLifecycle()
+    val fishVoices by viewModel.fishVoices.collectAsStateWithLifecycle()
+    val isLoadingFishVoices by viewModel.isLoadingFishVoices.collectAsStateWithLifecycle()
+    val isTestingFishVoice by viewModel.isTestingFishVoice.collectAsStateWithLifecycle()
+    val fishStatusMessage by viewModel.fishStatusMessage.collectAsStateWithLifecycle()
     val audioRouteStatus by viewModel.audioRouteStatus.collectAsStateWithLifecycle()
     val savedSpeakerSamples by viewModel.savedSpeakerSamples.collectAsStateWithLifecycle()
     val playingSpeakerSampleId by viewModel.playingSpeakerSampleId.collectAsStateWithLifecycle()
@@ -240,16 +252,19 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
     val profile = (profileState as? UiState.Success)?.data
     val vocabCount = (vocabState as? UiState.Success)?.data?.size ?: 0
 
+    val isKeyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 600.dp
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = MaterialTheme.colorScheme.background,
-            contentWindowInsets = WindowInsets.safeDrawing,
+            // Exclude IME here so active screens apply .imePadding() exactly ONCE (no huge gap!)
+            contentWindowInsets = WindowInsets.safeDrawing.exclude(WindowInsets.ime),
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
-                if (!useNavRail) {
+                if (!useNavRail && !isKeyboardOpen) {
                     NavigationBar(
                         windowInsets = WindowInsets.navigationBars,
                         containerColor = MaterialTheme.colorScheme.surface,
@@ -284,6 +299,7 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
             ) {
                 if (useNavRail) {
                     NavigationRail(
@@ -503,12 +519,28 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
             onSelectTtsSpeed = { viewModel.setTtsSpeed(it) },
             onSelectAudioRoute = { viewModel.setAudioRouteMode(it) },
             onSaveCustomKeys = { a, v, ep -> viewModel.saveOptionalCustomKeys(a, v, ep) },
+            onOpenVoiceAudio = { showVoiceAudioSheet = true },
             onOpenSpeakerVoices = { currentDestination = AppDestination.SPEAKERS },
             onSignOut = {
                 viewModel.stopSpeech()
                 viewModel.endLiveVoiceCall(saveSummary = false)
                 signOut(credentialManager = credentialManager, scope = scope)
             }
+        )
+    }
+
+    if (showVoiceAudioSheet) {
+        VoiceAudioSettingsSheet(
+            currentConfig = localPrefs.fishAudio,
+            currentSpeed = localPrefs.ttsSpeed,
+            loadedVoices = fishVoices,
+            isLoadingVoices = isLoadingFishVoices,
+            isTestingVoice = isTestingFishVoice,
+            statusMessage = fishStatusMessage,
+            onLoadVoices = { key, lang -> viewModel.loadFishVoices(key, lang) },
+            onTestVoice = { cfg, spd -> viewModel.testFishVoice(cfg, spd) },
+            onSave = { cfg, spd -> viewModel.saveFishAudioConfig(cfg, spd) },
+            onDismiss = { showVoiceAudioSheet = false }
         )
     }
 

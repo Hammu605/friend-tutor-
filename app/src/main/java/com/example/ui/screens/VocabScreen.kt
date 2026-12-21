@@ -177,9 +177,23 @@ fun VocabScreen(
                             ) {
                                 Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Load 8 Starter Words")
+                                Text("Add 44 Essential Words")
                             }
                         }
+                    }
+                }
+            }
+
+            if (allCards.size in 1..43 && !showGuide) {
+                item {
+                    OutlinedButton(
+                        onClick = onLoadStarterWords,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.fillMaxWidth().testTag("vocab_load_more_starter_button")
+                    ) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Load More Essential Words (+44 Pack)")
                     }
                 }
             }
