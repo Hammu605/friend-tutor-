@@ -1,7 +1,13 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.media.projection.MediaProjectionManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -45,8 +51,11 @@ import com.example.ui.screens.live.LiveCallHeader
 import com.example.ui.screens.live.LiveCaptionsPanel
 
 /**
- * Slim coordinator screen for real-time phone-call style English tutoring.
- * Sub-views live in ui/screens/live/ for clean modularity.
+ * Real-time Live Voice Call screen supporting:
+ * - Built-in Gemini Live audio (gemini-4-live) OR Fish.audio API Call Mode switch
+ * - Camera Share & Screen/Image Share right inside the call
+ * - Visible wallpaper with dark glass ONLY behind subtitles
+ * - Instant pure-black proximity shield whenever held near the ear during an active call
  */
 @Composable
 fun LiveVoiceScreen(
@@ -56,6 +65,12 @@ fun LiveVoiceScreen(
     selectedScenario: TutorScenario,
     preferredVoice: String,
     audioRouteStatus: AudioRouteStatus,
+    isNearEar: Boolean,
+    useFishAudioCall: Boolean,
+    fishAudioAvailable: Boolean,
+    isScreenSharing: Boolean,
+    isFishCallRecording: Boolean,
+    isFishCallProcessing: Boolean,
     liveLines: List<LiveTranscriptLine>,
     liveFullPunjabi: String?,
     isTranslatingLive: Boolean,
@@ -65,6 +80,12 @@ fun LiveVoiceScreen(
     onSelectVoice: (String) -> Unit,
     onPreviewVoice: (String) -> Unit,
     onSelectAudioRoute: (AudioRouteMode) -> Unit,
+    onToggleFishAudioCall: () -> Unit,
+    onToggleFishCallSpeak: () -> Unit,
+    onShareCameraBitmap: (Bitmap) -> Unit,
+    onStartScreenCast: (Int, Intent) -> Unit,
+    onStopScreenCast: () -> Unit,
+    onOpenCallHistory: () -> Unit,
     onRefreshAudioDevices: () -> Unit,
     onSendLiveNote: (String) -> Unit,
     onTranslateLine: (LiveTranscriptLine) -> Unit,
@@ -86,14 +107,40 @@ fun LiveVoiceScreen(
     val context = LocalContext.current
     var showVoicePicker by remember { mutableStateOf(false) }
 
-    val permissionLauncher = rememberLauncherForActivityResult(
+    val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) onStartCall()
     }
 
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicturePreview()
+    ) { bmp ->
+        if (bmp != null) onShareCameraBitmap(bmp)
+    }
+
+    val mediaProjectionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            onStartScreenCast(result.resultCode, data)
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        mediaProjectionLauncher.launch(mgr.createScreenCaptureIntent())
+    }
+
     val isActive = liveState == LiveConnectionState.LIVE
-    val showNearEarBlackout = isActive && audioRouteStatus.isNearEar && !audioRouteStatus.headphonesConnected && !audioRouteStatus.isSpeakerOn
+    val showNearEarBlackout = isActive &&
+        isNearEar &&
+        !audioRouteStatus.headphonesConnected &&
+        !audioRouteStatus.isSpeakerOn &&
+        audioRouteStatus.selectedMode != AudioRouteMode.SPEAKER
 
     Box(
         modifier = modifier
@@ -104,11 +151,11 @@ fun LiveVoiceScreen(
         // Wallpaper clearly visible across the screen (dark surface lives only inside LiveCaptionsPanel)
         Image(
             painter = painterResource(id = R.drawable.img_voice_studio),
-            contentDescription = "Acoustic harmony background",
+            contentDescription = "Live call background wallpaper",
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
-                .alpha(if (isActive) 0.92f else 0.78f)
+                .alpha(if (isActive) 0.94f else 0.82f)
         )
         Box(
             modifier = Modifier
@@ -116,9 +163,9 @@ fun LiveVoiceScreen(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color.Black.copy(alpha = 0.42f),
+                            Color.Black.copy(alpha = 0.40f),
                             Color.Transparent,
-                            Color.Black.copy(alpha = 0.56f)
+                            Color.Black.copy(alpha = 0.50f)
                         )
                     )
                 )
@@ -127,14 +174,24 @@ fun LiveVoiceScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             LiveCallHeader(
                 liveState = liveState,
                 elapsedSeconds = elapsedSeconds,
                 selectedScenario = selectedScenario,
                 audioRouteStatus = audioRouteStatus,
+                useFishAudioCall = useFishAudioCall,
+                fishAudioAvailable = fishAudioAvailable,
+                onToggleFishAudioCall = onToggleFishAudioCall,
+                onOpenCallHistory = onOpenCallHistory,
+                onBack = {
+                    if (liveState == LiveConnectionState.LIVE || liveState == LiveConnectionState.CONNECTING) {
+                        onEndCall()
+                    }
+                    onBackHome()
+                },
                 onSelectScenario = onSelectScenario
             )
 
@@ -153,7 +210,6 @@ fun LiveVoiceScreen(
                 }
             }
 
-            // Large, generous real-time subtitle feed (only this card has dark background)
             LiveCaptionsPanel(
                 liveLines = liveLines,
                 liveFullPunjabi = liveFullPunjabi,
@@ -168,21 +224,39 @@ fun LiveVoiceScreen(
                 liveState = liveState,
                 audioRouteStatus = audioRouteStatus,
                 preferredVoice = preferredVoice,
+                useFishAudioCall = useFishAudioCall,
+                isScreenSharing = isScreenSharing,
+                isFishCallRecording = isFishCallRecording,
+                isFishCallProcessing = isFishCallProcessing,
                 onSelectAudioRoute = onSelectAudioRoute,
+                onShareCameraFrame = { cameraLauncher.launch(null) },
+                onToggleScreenShare = {
+                    if (isScreenSharing) {
+                        onStopScreenCast()
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                        mediaProjectionLauncher.launch(mgr.createScreenCaptureIntent())
+                    }
+                },
                 onOpenVoicePicker = { showVoicePicker = true },
+                onToggleFishCallSpeak = onToggleFishCallSpeak,
                 onStartCall = {
                     val granted = ContextCompat.checkSelfPermission(
                         context,
                         Manifest.permission.RECORD_AUDIO
                     ) == PackageManager.PERMISSION_GRANTED
                     if (granted) onStartCall()
-                    else permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                 },
                 onEndCall = onEndCall
             )
         }
 
-        // Software proximity screen-off backup strictly during an active ear-mode call
+        // Instant pure-black proximity shield strictly while phone is near ear during an active call
         if (showNearEarBlackout) {
             Box(
                 modifier = Modifier

@@ -66,7 +66,81 @@ data class GeneratedSpeechAudio(
  * - Audio transcription & pronunciation coaching (gemini-4-hydrogen -> gemini-3.5-flash-lite)
  * - Real-time voice conversations via Live API (gemini-4-live)
  */
-class GeminiTutorService {
+class GeminiTutorService(
+    private val apiPoolStore: AiApiPoolStore? = null,
+    private val externalAiClient: ExternalAiClient = ExternalAiClient()
+) {
+
+    private fun isQuotaMessage(e: Exception): Boolean {
+        if (e is QuotaExceededException) return true
+        if (e is ExternalAiException && e.isQuotaError) return true
+        val m = e.message.orEmpty().lowercase()
+        return "quota" in m || "429" in m || "402" in m || "resource_exhausted" in m ||
+            "rate limit" in m || "rate_limit" in m || "too many requests" in m || "exceeded" in m
+    }
+
+    /**
+     * Runs Built-in AI Studio first, then automatically cycles across all enabled external keys
+     * (Google Gemini, OpenRouter, Groq, Custom OpenAI) if quota is exhausted or paused.
+     */
+    private suspend fun executeWithApiPool(
+        promptText: String,
+        systemInstruction: String? = null,
+        expectJson: Boolean = false,
+        imageBitmap: Bitmap? = null,
+        audioBytes: ByteArray? = null,
+        audioMimeType: String? = null,
+        builtInCall: suspend () -> String
+    ): String {
+        val pool = apiPoolStore
+        if (pool == null) return builtInCall()
+        val snap = pool.refreshNow()
+        var lastError: Exception? = null
+
+        if (snap.builtIn.isAvailableNow) {
+            try {
+                val res = builtInCall()
+                pool.recordBuiltInSuccess()
+                return res
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
+                val isQuota = isQuotaMessage(e)
+                pool.recordBuiltInFailure(isQuota = isQuota, errorMsg = e.localizedMessage ?: "Built-in AI error")
+                if (!snap.autoRotateEnabled) throw e
+                Log.w(TAG, "Built-in AI failed (quota=$isQuota), rotating to backup API pool", e)
+            }
+        }
+
+        val candidates = snap.keys.filter { entry ->
+            entry.isAvailableNow && (audioBytes == null || entry.provider == AiProvider.GEMINI)
+        }
+        for (entry in candidates) {
+            try {
+                val res = externalAiClient.generate(
+                    entry = entry,
+                    prompt = promptText,
+                    systemInstruction = systemInstruction,
+                    expectJson = expectJson,
+                    imageBitmap = imageBitmap,
+                    audioBytes = audioBytes,
+                    audioMimeType = audioMimeType
+                )
+                pool.recordKeySuccess(entry.id)
+                return res
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
+                val isQuota = isQuotaMessage(e)
+                pool.recordKeyFailure(entry.id, isQuota = isQuota, errorMsg = e.localizedMessage ?: "API error")
+                Log.w(TAG, "Backup key ${entry.label} failed (quota=$isQuota), trying next", e)
+            }
+        }
+
+        throw lastError ?: IllegalStateException("All AI API keys reached quota or are paused. Add or reset a key in Settings → AI API Keys & Quota.")
+    }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) return true
@@ -152,18 +226,27 @@ class GeminiTutorService {
             "Learner CEFR level: $level. Auto-detect any topic shift (interview, travel, cafe, grammar, etc.) seamlessly.\n" +
                 "Learner says: $userMessage"
 
-        val jsonString = runWithFallback(primaryChatModel, fallbackChatModel) { model ->
-            val chat = model.startChat(history = history)
-            val buffer = StringBuilder()
-            chat.sendMessageStream(contextualPrompt).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
-                    onPartialUpdate(buffer.toString())
+        val jsonString = executeWithApiPool(
+            promptText = contextualPrompt +
+                "\nReturn strictly valid JSON with keys: \"reply\" (string, 1-3 warm sentences with follow-up question), " +
+                "\"correction\" (string or empty), \"naturalUpgrade\" (string or empty).",
+            systemInstruction = "You are LinguaSpark, a warm, intelligent English tutor.",
+            expectJson = true,
+            builtInCall = {
+                runWithFallback(primaryChatModel, fallbackChatModel) { model ->
+                    val chat = model.startChat(history = history)
+                    val buffer = StringBuilder()
+                    chat.sendMessageStream(contextualPrompt).collect { chunk ->
+                        val delta = chunk.text
+                        if (!delta.isNullOrEmpty()) {
+                            buffer.append(delta)
+                            onPartialUpdate(buffer.toString())
+                        }
+                    }
+                    buffer.toString()
                 }
             }
-            buffer.toString()
-        }
+        )
 
         if (jsonString.isBlank()) {
             throw IllegalStateException("Tutor returned an empty response.")
@@ -234,16 +317,27 @@ class GeminiTutorService {
             )
         }
 
-        val jsonString = runWithFallback(primaryPhotoModel, fallbackPhotoModel) { model ->
-            val buffer = StringBuilder()
-            model.generateContentStream(prompt).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
+        val photoTextPrompt =
+            "You are an English tutor helping a $level-level learner build real-world vocabulary from this photo. " +
+                "Return strictly JSON with keys: sceneTitle, description, naturalSentence, conversationQuestion, " +
+                "vocabulary (array of 5 objects with word, phonetic, partOfSpeech, definition, example)."
+        val jsonString = executeWithApiPool(
+            promptText = photoTextPrompt,
+            expectJson = true,
+            imageBitmap = scaledBitmap,
+            builtInCall = {
+                runWithFallback(primaryPhotoModel, fallbackPhotoModel) { model ->
+                    val buffer = StringBuilder()
+                    model.generateContentStream(prompt).collect { chunk ->
+                        val delta = chunk.text
+                        if (!delta.isNullOrEmpty()) {
+                            buffer.append(delta)
+                        }
+                    }
+                    buffer.toString()
                 }
             }
-            buffer.toString()
-        }
+        )
 
         if (jsonString.isBlank()) {
             throw IllegalStateException("Photo analysis returned an empty response.")
@@ -341,14 +435,23 @@ class GeminiTutorService {
             text(promptText)
         }
 
-        val jsonString = runWithFallback(primaryAudioModel, fallbackAudioModel) { model ->
-            val buffer = StringBuilder()
-            model.generateContentStream(prompt).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) buffer.append(delta)
+        val jsonString = executeWithApiPool(
+            promptText = promptText +
+                "\nReturn strictly JSON with keys: transcript, fluencyScore (0-100 int), strengths, grammarTips, pronunciationTips, naturalVersion.",
+            expectJson = true,
+            audioBytes = audioBytes,
+            audioMimeType = mimeType,
+            builtInCall = {
+                runWithFallback(primaryAudioModel, fallbackAudioModel) { model ->
+                    val buffer = StringBuilder()
+                    model.generateContentStream(prompt).collect { chunk ->
+                        val delta = chunk.text
+                        if (!delta.isNullOrEmpty()) buffer.append(delta)
+                    }
+                    buffer.toString()
+                }
             }
-            buffer.toString()
-        }
+        )
 
         if (jsonString.isBlank()) {
             throw IllegalStateException("Audio transcription returned an empty response.")
@@ -370,10 +473,18 @@ class GeminiTutorService {
             part(InlineDataPart(audioBytes, mimeType))
             text("Return only the exact spoken English transcript from this audio clip, with clean punctuation and no extra commentary.")
         }
-        val response = runWithFallback(primaryAudioModelText, fallbackAudioModelText) { model ->
-            model.generateContent(prompt)
-        }
-        return response.text.orEmpty().trim()
+        return executeWithApiPool(
+            promptText = "Return only the exact spoken English transcript from this audio clip, with clean punctuation and no extra commentary.",
+            expectJson = false,
+            audioBytes = audioBytes,
+            audioMimeType = mimeType,
+            builtInCall = {
+                val response = runWithFallback(primaryAudioModelText, fallbackAudioModelText) { model ->
+                    model.generateContent(prompt)
+                }
+                response.text.orEmpty().trim()
+            }
+        )
     }
 
     private val primaryAudioModelText by lazy {
@@ -401,10 +512,16 @@ class GeminiTutorService {
         if (clean.isEmpty()) return ""
         val prompt = "Translate the following English text into natural, easy-to-read Punjabi (Gurmukhi script). " +
             "Return ONLY the Punjabi translation, preserving line breaks if present.\n\n$clean"
-        val response = runWithFallback(primaryAudioModelText, fallbackAudioModelText) { model ->
-            model.generateContent(prompt)
-        }
-        return response.text.orEmpty().trim()
+        return executeWithApiPool(
+            promptText = prompt,
+            expectJson = false,
+            builtInCall = {
+                val response = runWithFallback(primaryAudioModelText, fallbackAudioModelText) { model ->
+                    model.generateContent(prompt)
+                }
+                response.text.orEmpty().trim()
+            }
+        )
     }
 
     private val wordLookupSchema = Schema.obj(
@@ -436,13 +553,19 @@ class GeminiTutorService {
         val cleanWord = word.trim().take(60)
         val prompt = "Explain the English word \"$cleanWord\" for a CEFR $level Punjabi-speaking learner. " +
             "Context sentence: \"$contextSentence\". Return structured JSON matching the schema."
-        val jsonString = runWithFallback(primaryWordModel, fallbackWordModel) { model ->
-            val buf = StringBuilder()
-            model.generateContentStream(prompt).collect { chunk ->
-                buf.append(chunk.text.orEmpty())
+        val jsonString = executeWithApiPool(
+            promptText = "$prompt Keys: word, phonetic, partOfSpeech, englishDefinition, punjabiMeaning, example.",
+            expectJson = true,
+            builtInCall = {
+                runWithFallback(primaryWordModel, fallbackWordModel) { model ->
+                    val buf = StringBuilder()
+                    model.generateContentStream(prompt).collect { chunk ->
+                        buf.append(chunk.text.orEmpty())
+                    }
+                    buf.toString()
+                }
             }
-            buf.toString()
-        }
+        )
         val json = JSONObject(jsonString)
         return WordLookupResult(
             word = json.optString("word").trim().ifBlank { cleanWord },
@@ -493,11 +616,17 @@ class GeminiTutorService {
     suspend fun generateDictationPassage(topic: String, level: String): DictationPassage {
         val prompt = "Create a fresh 3-line English dictation passage about \"$topic\" for CEFR level $level. " +
             "Each sentence should be 8 to 15 words long with useful everyday spelling words."
-        val jsonString = runWithFallback(primaryDictationGenModel, fallbackDictationGenModel) { model ->
-            val buf = StringBuilder()
-            model.generateContentStream(prompt).collect { buf.append(it.text.orEmpty()) }
-            buf.toString()
-        }
+        val jsonString = executeWithApiPool(
+            promptText = "$prompt Return strictly JSON: {\"title\": string, \"lines\": [3 sentences]}.",
+            expectJson = true,
+            builtInCall = {
+                runWithFallback(primaryDictationGenModel, fallbackDictationGenModel) { model ->
+                    val buf = StringBuilder()
+                    model.generateContentStream(prompt).collect { buf.append(it.text.orEmpty()) }
+                    buf.toString()
+                }
+            }
+        )
         val json = JSONObject(jsonString)
         val arr = json.optJSONArray("lines")
         val lines = buildList {
@@ -522,11 +651,17 @@ class GeminiTutorService {
         val safeCount = count.coerceIn(3, 15)
         val prompt = "Create a fresh spelling dictation list of exactly $safeCount single English words about \"$topic\" " +
             "for CEFR level $level. Put ONLY ONE single word per item in the lines array (no sentences, no numbers)."
-        val jsonString = runWithFallback(primaryDictationGenModel, fallbackDictationGenModel) { model ->
-            val buf = StringBuilder()
-            model.generateContentStream(prompt).collect { buf.append(it.text.orEmpty()) }
-            buf.toString()
-        }
+        val jsonString = executeWithApiPool(
+            promptText = "$prompt Return strictly JSON: {\"title\": string, \"lines\": [$safeCount single words]}.",
+            expectJson = true,
+            builtInCall = {
+                runWithFallback(primaryDictationGenModel, fallbackDictationGenModel) { model ->
+                    val buf = StringBuilder()
+                    model.generateContentStream(prompt).collect { buf.append(it.text.orEmpty()) }
+                    buf.toString()
+                }
+            }
+        )
         val json = JSONObject(jsonString)
         val arr = json.optJSONArray("lines")
         val words = buildList {
@@ -610,11 +745,23 @@ class GeminiTutorService {
                     "Compare word by word for spelling mistakes, missing words, wrong tense, and punctuation. Return structured JSON."
             )
         }
-        val jsonString = runWithFallback(primaryDictationCheckModel, fallbackDictationCheckModel) { model ->
-            val buf = StringBuilder()
-            model.generateContentStream(prompt).collect { buf.append(it.text.orEmpty()) }
-            buf.toString()
-        }
+        val checkTextPrompt = "You are a patient English spelling and dictation teacher.\n" +
+            "Target passage dictated line by line:\n$expectedJoined\n\n" +
+            (if (!typedText.isNullOrBlank()) "Learner typed text:\n$typedText\n\n" else "Carefully read the handwritten notebook photo.\n\n") +
+            "Return strictly JSON with keys: accuracyScore (0-100 int), transcribedHandwriting, summaryFeedback, " +
+            "mistakes (array of {writtenWord, correctWord, tip}), practiceWords (array of strings)."
+        val jsonString = executeWithApiPool(
+            promptText = checkTextPrompt,
+            expectJson = true,
+            imageBitmap = handwritingBitmap?.let { scaleBitmapSafely(it, maxDim = 1280) },
+            builtInCall = {
+                runWithFallback(primaryDictationCheckModel, fallbackDictationCheckModel) { model ->
+                    val buf = StringBuilder()
+                    model.generateContentStream(prompt).collect { buf.append(it.text.orEmpty()) }
+                    buf.toString()
+                }
+            }
+        )
         val json = JSONObject(jsonString)
         val mistakesArr = json.optJSONArray("mistakes")
         val mistakes = buildList {

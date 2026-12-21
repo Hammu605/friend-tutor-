@@ -18,15 +18,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -67,6 +66,7 @@ fun VocabScreen(
     onDeleteCard: (VocabCard) -> Unit,
     onLoadStarterWords: () -> Unit,
     onAddWord: (word: String, phonetic: String, partOfSpeech: String, definition: String, example: String) -> Unit,
+    onOpenSettings: () -> Unit,
     onBackHome: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -75,7 +75,6 @@ fun VocabScreen(
     var searchQuery by remember { mutableStateOf("") }
     var filterStatus by remember { mutableStateOf("all") }
     var showAddDialog by remember { mutableStateOf(false) }
-    var showGuide by remember { mutableStateOf(false) }
 
     val allCards = (vocabState as? UiState.Success)?.data.orEmpty()
     val filtered = remember(allCards, searchQuery, filterStatus) {
@@ -116,84 +115,55 @@ fun VocabScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Word Bank",
-                            style = MaterialTheme.typography.headlineLarge,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Text(
-                            text = "${allCards.size} saved • ${allCards.count { it.status == "mastered" }} mastered",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    TextButton(
-                        onClick = { showGuide = !showGuide },
-                        modifier = Modifier.testTag("vocab_guide_toggle")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Icon(
-                            imageVector = if (showGuide) Icons.Rounded.ExpandLess else Icons.Rounded.HelpOutline,
-                            contentDescription = "How Word Bank works",
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Guide")
-                    }
-                }
-            }
-
-            if (showGuide || allCards.isEmpty()) {
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        IconButton(
+                            onClick = onBackHome,
+                            modifier = Modifier.testTag("vocab_back_button")
                         ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back"
+                            )
+                        }
+                        Column {
                             Text(
-                                text = "How Word Bank works",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                                text = "Word Bank",
+                                style = MaterialTheme.typography.headlineLarge,
+                                color = MaterialTheme.colorScheme.onBackground
                             )
                             Text(
-                                text = "• Word: English word or phrase\n• Meaning: Clear definition\n• IPA: Sound symbols to pronounce it correctly (e.g. /ɪmˈpruːv/)\n• Part of Speech: noun, verb, adjective\n• Example: Real sentence showing usage",
+                                text = "${allCards.size} saved • ${allCards.count { it.status == "mastered" }} mastered",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Text(
-                                text = "Add words by tapping any word in AI Tutor Chat, saving Word of the Day, saving Photo/Dictation words, or tapping + below.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.secondary
-                            )
-                            OutlinedButton(
-                                onClick = onLoadStarterWords,
-                                shape = RoundedCornerShape(50),
-                                modifier = Modifier.testTag("vocab_load_starter_button")
-                            ) {
-                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Add 44 Essential Words")
-                            }
                         }
                     }
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.testTag("vocab_open_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "Open full-screen Settings",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
-            if (allCards.size in 1..43 && !showGuide) {
+            if (allCards.size < 44) {
                 item {
                     OutlinedButton(
                         onClick = onLoadStarterWords,
                         shape = RoundedCornerShape(50),
-                        modifier = Modifier.fillMaxWidth().testTag("vocab_load_more_starter_button")
+                        modifier = Modifier.fillMaxWidth().testTag("vocab_load_starter_button")
                     ) {
                         Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Load More Essential Words (+44 Pack)")
+                        Text(if (allCards.isEmpty()) "Add 44 Essential Words" else "Load More Essential Words (+44 Pack)")
                     }
                 }
             }

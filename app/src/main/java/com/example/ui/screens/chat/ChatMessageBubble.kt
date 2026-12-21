@@ -51,7 +51,9 @@ fun ChatMessageBubble(
     isTranslating: Boolean,
     onPlayTts: () -> Unit,
     onTranslate: () -> Unit,
-    onWordTap: (String) -> Unit
+    onWordTap: (String) -> Unit,
+    showSpeakerButtons: Boolean = true,
+    showTranslateButtons: Boolean = true
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -147,55 +149,61 @@ fun ChatMessageBubble(
                             }
                         }
 
-                        // Compact, always-accessible Speaker + Translate row on every tutor message
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.Start,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            TextButton(
-                                onClick = onPlayTts,
-                                modifier = Modifier.testTag("chat_tts_${message.id}")
+                        // Optional Speaker + Translate row controlled from Settings
+                        if (showSpeakerButtons || showTranslateButtons) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.Start,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                when {
-                                    isLoadingTts -> CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                                    isPlaying -> Icon(
-                                        imageVector = Icons.Rounded.Stop,
-                                        contentDescription = "Stop reading aloud",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    else -> Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
-                                        contentDescription = "Listen to message",
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                if (showSpeakerButtons) {
+                                    TextButton(
+                                        onClick = onPlayTts,
+                                        modifier = Modifier.testTag("chat_tts_${message.id}")
+                                    ) {
+                                        when {
+                                            isLoadingTts -> CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                            isPlaying -> Icon(
+                                                imageVector = Icons.Rounded.Stop,
+                                                contentDescription = "Stop reading aloud",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            else -> Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                                                contentDescription = "Listen to message",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = if (isPlaying) "Stop" else "Listen",
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
                                 }
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = if (isPlaying) "Stop" else "Listen",
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                            }
-                            TextButton(
-                                onClick = onTranslate,
-                                enabled = !isTranslating,
-                                modifier = Modifier.testTag("chat_translate_${message.id}")
-                            ) {
-                                if (isTranslating) {
-                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Translate,
-                                        contentDescription = "Translate to Punjabi",
-                                        modifier = Modifier.size(15.dp)
-                                    )
+                                if (showTranslateButtons) {
+                                    TextButton(
+                                        onClick = onTranslate,
+                                        enabled = !isTranslating,
+                                        modifier = Modifier.testTag("chat_translate_${message.id}")
+                                    ) {
+                                        if (isTranslating) {
+                                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Translate,
+                                                contentDescription = "Translate to Punjabi",
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = if (message.punjabiTranslation != null) "Hide" else "ਪੰਜਾਬੀ",
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
                                 }
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = if (message.punjabiTranslation != null) "Hide" else "ਪੰਜਾਬੀ",
-                                    style = MaterialTheme.typography.labelMedium
-                                )
                             }
                         }
                     }

@@ -16,6 +16,8 @@ data class LocalTutorPreferences(
     val customAudioEndpoint: String = "",
     val fishAudio: FishAudioConfig = FishAudioConfig(),
     val starterWordsSeeded: Boolean = false,
+    val showChatSpeakerButtons: Boolean = true,
+    val showChatTranslateButtons: Boolean = true,
 )
 
 /**
@@ -52,7 +54,9 @@ class UserSettingsStore(context: Context) {
             customVisionApiKey = prefs.getString("custom_vision_api_key", "").orEmpty(),
             customAudioEndpoint = prefs.getString("custom_audio_endpoint", "").orEmpty(),
             fishAudio = fishConfig,
-            starterWordsSeeded = prefs.getBoolean("starter_words_seeded", false)
+            starterWordsSeeded = prefs.getBoolean("starter_words_seeded", false),
+            showChatSpeakerButtons = prefs.getBoolean("show_chat_speaker_buttons", true),
+            showChatTranslateButtons = prefs.getBoolean("show_chat_translate_buttons", true)
         )
     }
 
@@ -116,5 +120,15 @@ class UserSettingsStore(context: Context) {
     fun markStarterWordsSeeded() {
         prefs.edit().putBoolean("starter_words_seeded", true).apply()
         _prefsFlow.value = _prefsFlow.value.copy(starterWordsSeeded = true)
+    }
+
+    fun setShowChatSpeakerButtons(show: Boolean) {
+        prefs.edit().putBoolean("show_chat_speaker_buttons", show).apply()
+        _prefsFlow.value = _prefsFlow.value.copy(showChatSpeakerButtons = show)
+    }
+
+    fun setShowChatTranslateButtons(show: Boolean) {
+        prefs.edit().putBoolean("show_chat_translate_buttons", show).apply()
+        _prefsFlow.value = _prefsFlow.value.copy(showChatTranslateButtons = show)
     }
 }

@@ -186,5 +186,10 @@ enum class AppDestination(val label: String) {
     PHOTO("Photo"),
     SPEAK("Speak"),
     SPEAKERS("Voices"),
-    VOCAB("Words")
+    VOCAB("Words"),
+    SETTINGS("Settings"),
+    VOICE_AUDIO("Audio"),
+    CALL_HISTORY("History"),
+    LEVEL_CHECK("Level"),
+    AI_KEYS("AI Keys")
 }

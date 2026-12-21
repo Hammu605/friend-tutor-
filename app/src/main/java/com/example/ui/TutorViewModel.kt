@@ -17,6 +17,7 @@ import com.example.audio.SpeakerProfileStore
 import com.example.audio.SpeakerSample
 import com.example.audio.TtsAudioPlayer
 import com.example.audio.VoiceClipRecorder
+import android.content.Intent
 import android.media.AudioAttributes
 import android.media.MediaRecorder
 import com.example.audio.CallProximityManager
@@ -24,9 +25,17 @@ import com.example.audio.DeviceTtsFallback
 import com.example.audio.FishAudioClient
 import com.example.audio.FishAudioConfig
 import com.example.audio.FishVoiceModel
+import com.example.audio.ScreenShareService
+import com.example.data.AiApiKeyEntry
+import com.example.data.AiApiPoolStore
+import com.example.data.AiPoolSnapshot
+import com.example.data.CallHistoryMessage
+import com.example.data.CallHistoryStore
 import com.example.data.DictationMode
+import com.example.data.ExternalAiClient
 import com.example.data.AudioCoachingResult
 import com.example.data.ChatMessage
+import com.example.data.SavedCallRecord
 import com.example.data.DAILY_WORDS
 import com.example.data.DEFAULT_DICTATION_PASSAGES
 import com.example.data.DEFAULT_SCENARIOS
@@ -48,6 +57,7 @@ import com.example.data.UserSettingsStore
 import com.example.data.VocabCard
 import com.example.data.WordLookupResult
 import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.InlineData
 import com.google.firebase.ai.type.LiveSession
 import com.google.firebase.ai.type.PublicPreviewAPI
 import com.google.firebase.ai.type.content
@@ -97,11 +107,29 @@ class TutorViewModel(
     private val settingsStore: UserSettingsStore,
     private val currentUserId: String,
     private val deviceTtsFallback: DeviceTtsFallback,
+    private val callHistoryStore: CallHistoryStore,
+    private val apiPoolStore: AiApiPoolStore,
+    private val externalAiClient: ExternalAiClient = ExternalAiClient(),
     private val fishAudioClient: FishAudioClient = FishAudioClient(),
 ) : ViewModel() {
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 6)
     val events: SharedFlow<String> = _events.asSharedFlow()
+
+    val isNearEar: StateFlow<Boolean> = proximityManager.isNearEar
+    val callHistory: StateFlow<List<SavedCallRecord>> = callHistoryStore.records
+    val isScreenSharing: StateFlow<Boolean> = ScreenShareService.isSharing
+    val aiPoolSnapshot: StateFlow<AiPoolSnapshot> = apiPoolStore.snapshot
+
+    private val _testingAiKeyId = MutableStateFlow<String?>(null)
+    val testingAiKeyId: StateFlow<String?> = _testingAiKeyId.asStateFlow()
+
+    private val _aiKeyStatusMessage = MutableStateFlow<String?>(null)
+    val aiKeyStatusMessage: StateFlow<String?> = _aiKeyStatusMessage.asStateFlow()
+
+    private var ttsJob: Job? = null
+    private var fishCallJob: Job? = null
+    private var liveNoteJob: Job? = null
 
     val playingTtsKey: StateFlow<String?> = combine(
         ttsPlayer.playingKey,
@@ -216,8 +244,17 @@ class TutorViewModel(
 
     fun setAutoReadTutorReplies(enabled: Boolean) {
         settingsStore.setAutoReadTutorReplies(enabled)
-        if (!enabled) ttsPlayer.stop()
+        if (!enabled) stopSpeech()
         _events.tryEmit(if (enabled) "Auto-read speaker turned ON" else "Auto-read speaker turned OFF")
+    }
+
+    fun setShowChatSpeakerButtons(show: Boolean) {
+        settingsStore.setShowChatSpeakerButtons(show)
+        if (!show) stopSpeech()
+    }
+
+    fun setShowChatTranslateButtons(show: Boolean) {
+        settingsStore.setShowChatTranslateButtons(show)
     }
 
     fun setTtsSpeed(speed: Float) {
@@ -234,12 +271,76 @@ class TutorViewModel(
         proximityManager.setScreenOffEnabled(!headset && mode != AudioRouteMode.SPEAKER)
     }
 
+    // --- Multi-Provider AI API Pool & Quota Controls ---
+
+    fun setAiAutoRotate(enabled: Boolean) = apiPoolStore.setAutoRotateEnabled(enabled)
+    fun setBuiltInAiEnabled(enabled: Boolean) = apiPoolStore.setBuiltInEnabled(enabled)
+    fun resetBuiltInAiQuota() = apiPoolStore.resetBuiltInQuota()
+    fun addOrUpdateAiKey(entry: AiApiKeyEntry) {
+        apiPoolStore.addOrUpdateKey(entry)
+        _aiKeyStatusMessage.value = "Saved \"${entry.label}\" to rotation pool"
+    }
+    fun deleteAiKey(id: String) = apiPoolStore.deleteKey(id)
+    fun toggleAiKeyEnabled(id: String, enabled: Boolean) = apiPoolStore.toggleKeyEnabled(id, enabled)
+    fun moveAiKey(id: String, moveUp: Boolean) = apiPoolStore.moveKey(id, moveUp)
+    fun resetAiKeyQuota(id: String) = apiPoolStore.resetKeyQuota(id)
+
+    fun testAiKey(entry: AiApiKeyEntry) {
+        viewModelScope.launch {
+            _testingAiKeyId.value = entry.id
+            _aiKeyStatusMessage.value = "Testing ${entry.label}..."
+            try {
+                val msg = externalAiClient.testConnection(entry)
+                apiPoolStore.recordKeySuccess(entry.id)
+                _aiKeyStatusMessage.value = msg
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _aiKeyStatusMessage.value = e.localizedMessage ?: "Test failed for ${entry.label}"
+            } finally {
+                _testingAiKeyId.value = null
+            }
+        }
+    }
+
+    fun checkOpenRouterCredits(entry: AiApiKeyEntry) {
+        viewModelScope.launch {
+            _testingAiKeyId.value = entry.id
+            try {
+                val credits = externalAiClient.fetchOpenRouterCredits(entry.apiKey)
+                apiPoolStore.updateKeyCredits(entry.id, credits)
+                _aiKeyStatusMessage.value = "${entry.label}: $credits"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _aiKeyStatusMessage.value = e.localizedMessage ?: "Could not fetch OpenRouter credits"
+            } finally {
+                _testingAiKeyId.value = null
+            }
+        }
+    }
+
     fun refreshAudioDevices() {
         callAudioRouter.refreshDevices()
     }
 
+    fun setUseFishAudioGlobal(enabled: Boolean) {
+        val current = localPrefs.value.fishAudio
+        if (enabled && current.apiKey.isBlank()) {
+            _events.tryEmit("Please paste your Fish.audio API key in Voice & Audio first.")
+            return
+        }
+        settingsStore.saveFishAudioConfig(current.copy(enabled = enabled))
+        _useFishAudioCall.value = enabled && current.apiKey.isNotBlank()
+        _events.tryEmit(
+            if (enabled) "Whole app switched to Fish.audio (${current.model})"
+            else "Whole app switched to Built-in Voice"
+        )
+    }
+
     fun saveFishAudioConfig(config: FishAudioConfig, speed: Float) {
         settingsStore.saveFishAudioConfig(config)
+        _useFishAudioCall.value = config.enabled && config.apiKey.isNotBlank()
         setTtsSpeed(speed)
         _events.tryEmit(
             if (config.enabled && config.apiKey.isNotBlank()) {
@@ -383,7 +484,8 @@ class TutorViewModel(
         val fishConfig = localPrefs.value.fishAudio
         val useFish = fishConfig.enabled && fishConfig.apiKey.isNotBlank() && voiceOverride == null
 
-        viewModelScope.launch {
+        ttsJob?.cancel()
+        ttsJob = viewModelScope.launch {
             _loadingTtsKey.value = key
             try {
                 if (useFish) {
@@ -431,6 +533,9 @@ class TutorViewModel(
     }
 
     fun stopSpeech() {
+        ttsJob?.cancel()
+        ttsJob = null
+        _loadingTtsKey.value = null
         ttsPlayer.stop()
         deviceTtsFallback.stop()
     }
@@ -1093,12 +1198,74 @@ class TutorViewModel(
     private val _isLiveCaptionRecording = MutableStateFlow(false)
     val isLiveCaptionRecording: StateFlow<Boolean> = _isLiveCaptionRecording.asStateFlow()
 
+    private val _useFishAudioCall = MutableStateFlow(settingsStore.preferences.value.fishAudio.enabled)
+    val useFishAudioCall: StateFlow<Boolean> = _useFishAudioCall.asStateFlow()
+
+    private val _isFishCallRecording = MutableStateFlow(false)
+    val isFishCallRecording: StateFlow<Boolean> = _isFishCallRecording.asStateFlow()
+
+    private val _isFishCallProcessing = MutableStateFlow(false)
+    val isFishCallProcessing: StateFlow<Boolean> = _isFishCallProcessing.asStateFlow()
+
     private var liveSession: LiveSession? = null
     private var liveTimerJob: Job? = null
     private var liveConnectJob: Job? = null
 
     fun selectLiveScenario(scenario: TutorScenario) {
         _liveScenario.value = scenario
+    }
+
+    fun toggleFishAudioCallMode() {
+        val fishCfg = localPrefs.value.fishAudio
+        if (!_useFishAudioCall.value && fishCfg.apiKey.isBlank()) {
+            _events.tryEmit("Add your Fish.audio API key in Settings → Voice & Audio first.")
+            return
+        }
+        val wasActive = _liveState.value == LiveConnectionState.LIVE || _liveState.value == LiveConnectionState.CONNECTING
+        if (wasActive) endLiveVoiceCall(saveSummary = false)
+        _useFishAudioCall.value = !_useFishAudioCall.value
+        _events.tryEmit(
+            if (_useFishAudioCall.value) "Live Call switched to Fish.audio (${fishCfg.model})"
+            else "Live Call switched to Built-in Live"
+        )
+    }
+
+    fun deleteCallHistory(id: String) {
+        callHistoryStore.deleteCall(id)
+        _events.tryEmit("Removed saved call from phone storage")
+    }
+
+    fun deleteCallHistoryItems(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        callHistoryStore.deleteCalls(ids)
+        _events.tryEmit("Deleted ${ids.size} saved calls")
+    }
+
+    fun deleteAllCallHistory() {
+        callHistoryStore.deleteAllCalls()
+        _events.tryEmit("All call chat history deleted")
+    }
+
+    fun startScreenCast(context: Context, resultCode: Int, data: Intent) {
+        ScreenShareService.onFrameCaptured = { jpegBytes ->
+            val session = liveSession
+            if (session != null && _liveState.value == LiveConnectionState.LIVE && !_useFishAudioCall.value) {
+                viewModelScope.launch {
+                    runCatching { session.sendVideoRealtime(InlineData(jpegBytes, "image/jpeg")) }
+                }
+            }
+        }
+        ScreenShareService.start(context, resultCode, data)
+        _liveLines.update {
+            it + LiveTranscriptLine(UUID.randomUUID().toString(), true, "Live screen sharing started", isFinal = true)
+        }
+        _events.tryEmit("Full-screen sharing started — switch to any app and talk!")
+    }
+
+    fun stopScreenCast(context: Context) {
+        ScreenShareService.onFrameCaptured = null
+        ScreenShareService.stop(context)
+        _events.tryEmit("Screen sharing stopped")
     }
 
     private fun appendLiveTranscriptChunk(fromUser: Boolean, chunk: String) {
@@ -1123,19 +1290,36 @@ class TutorViewModel(
 
     fun startLiveVoiceCall() {
         if (_liveState.value == LiveConnectionState.CONNECTING || _liveState.value == LiveConnectionState.LIVE) return
-        ttsPlayer.stop()
+        stopSpeech()
         speakerStore.stopPlayback()
         callAudioRouter.startCallRouting(localPrefs.value.audioRouteMode)
-        proximityManager.start()
         val headsetConnected = audioRouteStatus.value.headphonesConnected
-        proximityManager.setScreenOffEnabled(!headsetConnected && localPrefs.value.audioRouteMode != AudioRouteMode.SPEAKER)
+        proximityManager.start(enableScreenOff = !headsetConnected && localPrefs.value.audioRouteMode != AudioRouteMode.SPEAKER)
 
         _liveError.value = null
-        _liveState.value = LiveConnectionState.CONNECTING
         _liveSeconds.value = 0
         _liveFullPunjabi.value = null
         _liveLines.value = emptyList()
 
+        // Fish.audio API Call Mode (speaks tutor replies through user's Fish.audio voice!)
+        if (_useFishAudioCall.value && localPrefs.value.fishAudio.apiKey.isNotBlank()) {
+            _liveState.value = LiveConnectionState.LIVE
+            val starter = _liveScenario.value.starterMessage
+            _liveLines.value = listOf(
+                LiveTranscriptLine(id = UUID.randomUUID().toString(), fromUser = false, text = starter, isFinal = true)
+            )
+            liveTimerJob?.cancel()
+            liveTimerJob = viewModelScope.launch {
+                while (isActive) {
+                    delay(1000L)
+                    _liveSeconds.value += 1
+                }
+            }
+            toggleSpeakText("fish_call_start", starter, expressive = false)
+            return
+        }
+
+        _liveState.value = LiveConnectionState.CONNECTING
         liveConnectJob?.cancel()
         liveConnectJob = viewModelScope.launch {
             try {
@@ -1155,7 +1339,6 @@ class TutorViewModel(
                     }
                 }
 
-                // True phone-call audio routing + REAL word-by-word live subtitles!
                 val config = liveAudioConversationConfig {
                     enableInterruptions = true
                     initializationHandler = { recordBuilder, trackBuilder ->
@@ -1194,12 +1377,98 @@ class TutorViewModel(
         }
     }
 
+    fun toggleFishCallSpeak() {
+        if (_isFishCallRecording.value) {
+            _isFishCallRecording.value = false
+            voiceRecorder.stopAndReadBytes().onSuccess { (bytes, mime) ->
+                fishCallJob?.cancel()
+                fishCallJob = viewModelScope.launch {
+                    _isFishCallProcessing.value = true
+                    try {
+                        val userText = aiService.transcribeOnly(bytes, mime).trim()
+                        if (userText.isBlank()) {
+                            _events.tryEmit("Didn't catch clear speech — please try again.")
+                            return@launch
+                        }
+                        if (_liveState.value != LiveConnectionState.LIVE) return@launch
+                        _liveLines.update { it + LiveTranscriptLine(UUID.randomUUID().toString(), true, userText, isFinal = true) }
+                        val history = _liveLines.value.dropLast(1).map {
+                            content(if (it.fromUser) "user" else "model") { text(it.text) }
+                        }
+                        val reply = aiService.sendTutorChatTurn(history, userText, _liveScenario.value, currentLevel())
+                        if (_liveState.value != LiveConnectionState.LIVE) return@launch
+                        val replyLine = LiveTranscriptLine(UUID.randomUUID().toString(), false, reply.reply, isFinal = true)
+                        _liveLines.update { it + replyLine }
+                        toggleSpeakText("fish_call_${replyLine.id}", reply.reply, expressive = false)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        _events.tryEmit(e.localizedMessage ?: "Voice turn failed.")
+                    } finally {
+                        _isFishCallProcessing.value = false
+                    }
+                }
+            }.onFailure {
+                _events.tryEmit(it.message ?: "Could not record voice turn.")
+            }
+        } else {
+            stopSpeech()
+            voiceRecorder.startRecording()
+                .onSuccess { _isFishCallRecording.value = true }
+                .onFailure { _events.tryEmit(it.message ?: "Microphone unavailable.") }
+        }
+    }
+
+    fun shareCameraFrameInLiveCall(bitmap: Bitmap) {
+        viewModelScope.launch {
+            try {
+                val stream = java.io.ByteArrayOutputStream()
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 78, stream)
+                val jpeg = stream.toByteArray()
+                val session = liveSession
+                if (session != null && _liveState.value == LiveConnectionState.LIVE && !_useFishAudioCall.value) {
+                    session.sendVideoRealtime(InlineData(jpeg, "image/jpeg"))
+                    session.send("Look at what I just showed you on my camera and talk about it naturally in 1-2 short sentences.")
+                    _liveLines.update {
+                        it + LiveTranscriptLine(UUID.randomUUID().toString(), true, "Shared camera view", isFinal = true)
+                    }
+                } else {
+                    _liveLines.update {
+                        it + LiveTranscriptLine(UUID.randomUUID().toString(), true, "Shared image / screen view", isFinal = true)
+                    }
+                    val analysis = aiService.analyzePhotoForEnglish(bitmap, currentLevel())
+                    val responseText = "${analysis.description} ${analysis.conversationQuestion}".trim()
+                    _liveLines.update {
+                        it + LiveTranscriptLine(UUID.randomUUID().toString(), false, responseText, isFinal = true)
+                    }
+                    toggleSpeakText("live_cam_${System.currentTimeMillis()}", responseText, expressive = false)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _events.tryEmit(e.localizedMessage ?: "Could not share camera/screen view.")
+            }
+        }
+    }
+
+    fun shareScreenUriInLiveCall(context: Context, uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val bitmap = loadBitmapFromUri(context, uri)
+                shareCameraFrameInLiveCall(bitmap)
+            } catch (e: Exception) {
+                _events.tryEmit("Could not load selected screenshot/image.")
+            }
+        }
+    }
+
     fun sendLiveTextNote(rawText: String) {
         val text = rawText.trim()
         if (text.isEmpty()) return
-        val userLine = LiveTranscriptLine(id = UUID.randomUUID().toString(), fromUser = true, text = text)
-        _liveLines.value = _liveLines.value + userLine
-        viewModelScope.launch {
+        val userLine = LiveTranscriptLine(id = UUID.randomUUID().toString(), fromUser = true, text = text, isFinal = true)
+        _liveLines.update { it + userLine }
+        liveNoteJob?.cancel()
+        liveNoteJob = viewModelScope.launch {
             try {
                 val history = _liveLines.value.dropLast(1).map {
                     content(if (it.fromUser) "user" else "model") { text(it.text) }
@@ -1210,12 +1479,16 @@ class TutorViewModel(
                     scenario = _liveScenario.value,
                     level = currentLevel()
                 )
-                _liveLines.value = _liveLines.value + LiveTranscriptLine(
-                    id = UUID.randomUUID().toString(),
-                    fromUser = false,
-                    text = reply.reply
-                )
-                if (_liveState.value != LiveConnectionState.LIVE) {
+                if (_liveState.value != LiveConnectionState.LIVE) return@launch
+                _liveLines.update {
+                    it + LiveTranscriptLine(
+                        id = UUID.randomUUID().toString(),
+                        fromUser = false,
+                        text = reply.reply,
+                        isFinal = true
+                    )
+                }
+                if (_liveState.value == LiveConnectionState.LIVE && _useFishAudioCall.value) {
                     toggleSpeakText("live_reply_${System.currentTimeMillis()}", reply.reply)
                 }
             } catch (e: CancellationException) {
@@ -1228,17 +1501,13 @@ class TutorViewModel(
 
     fun translateLiveLine(line: LiveTranscriptLine) {
         if (!line.punjabiTranslation.isNullOrBlank()) {
-            _liveLines.value = _liveLines.value.map {
-                if (it.id == line.id) it.copy(punjabiTranslation = null) else it
-            }
+            _liveLines.update { list -> list.map { if (it.id == line.id) it.copy(punjabiTranslation = null) else it } }
             return
         }
         viewModelScope.launch {
             try {
                 val punjabi = aiService.translateToPunjabi(line.text)
-                _liveLines.value = _liveLines.value.map {
-                    if (it.id == line.id) it.copy(punjabiTranslation = punjabi) else it
-                }
+                _liveLines.update { list -> list.map { if (it.id == line.id) it.copy(punjabiTranslation = punjabi) else it } }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1273,28 +1542,58 @@ class TutorViewModel(
     fun endLiveVoiceCall(saveSummary: Boolean = true) {
         val elapsed = _liveSeconds.value
         val scenarioTitle = _liveScenario.value.title
-        val transcriptText = _liveLines.value.joinToString("\n") {
+        val linesSnapshot = _liveLines.value
+        val engineLabel = if (_useFishAudioCall.value) "Fish.audio" else "Built-in Live"
+        val transcriptText = linesSnapshot.joinToString("\n") {
             (if (it.fromUser) "You: " else "Tutor: ") + it.text
         }.take(3900)
+        // Immediately halt ALL speech, in-flight AI turns, Fish.audio recording, and live screen cast!
+        fishCallJob?.cancel()
+        fishCallJob = null
+        liveNoteJob?.cancel()
+        liveNoteJob = null
+        _isFishCallProcessing.value = false
+        stopSpeech()
+        ScreenShareService.onFrameCaptured = null
+
+        if (_isFishCallRecording.value) {
+            _isFishCallRecording.value = false
+            voiceRecorder.stopAndDiscard()
+        }
         closeLiveSessionOnly()
         proximityManager.stop()
         callAudioRouter.stopCallRouting()
         _liveState.value = LiveConnectionState.IDLE
         _liveSeconds.value = 0
 
-        if (saveSummary && (elapsed >= 5 || _liveLines.value.isNotEmpty())) {
+        // ALWAYS save full call chat transcript to local phone storage immediately on hang-up!
+        if (linesSnapshot.isNotEmpty()) {
+            callHistoryStore.saveCall(
+                scenarioTitle = scenarioTitle,
+                voiceEngineLabel = engineLabel,
+                durationSeconds = elapsed,
+                messages = linesSnapshot.map {
+                    CallHistoryMessage(
+                        fromUser = it.fromUser,
+                        text = it.text,
+                        punjabiTranslation = it.punjabiTranslation
+                    )
+                }
+            )
+            _events.tryEmit("Call saved to Call Chat History on your phone.")
+        }
+
+        if (saveSummary && (elapsed >= 5 || linesSnapshot.isNotEmpty())) {
             viewModelScope.launch {
                 repository.saveSession(
                     mode = "voice",
                     title = "Live: $scenarioTitle",
-                    summary = "Real-time voice call (${elapsed}s) via ${audioRouteStatus.value.activeRouteLabel}.",
+                    summary = "Call (${elapsed}s) · $engineLabel",
                     transcript = transcriptText.ifBlank { "Live audio dialogue completed on $scenarioTitle." },
                     feedback = "Practiced live listening & speaking.",
                     durationSeconds = elapsed.coerceAtLeast(15),
                     score = 92
-                ).onSuccess {
-                    _events.tryEmit("Saved to Home → Recent Sessions!")
-                }
+                )
             }
         }
     }

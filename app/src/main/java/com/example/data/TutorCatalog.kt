@@ -10,26 +10,10 @@ val ROTATING_GREETINGS = listOf(
 
 val CEFR_LEVELS = listOf("A1", "A2", "B1", "B2", "C1", "C2")
 
-/** Expanded catalog of 16 Gemini prebuilt voices (8 Female + 8 Male). */
+/** Clean 2-voice catalog: 1 Female (Kore) and 1 Male (Puck). */
 val AVAILABLE_VOICES = listOf(
-    // Female (Ladies)
-    VoiceOption("Kore", "Female", "Warm & Firm"),
-    VoiceOption("Aoede", "Female", "Bright & Breezy"),
-    VoiceOption("Leda", "Female", "Youthful & Soft"),
-    VoiceOption("Callirrhoe", "Female", "Easy-going"),
-    VoiceOption("Autonoe", "Female", "Clear & Cheerful"),
-    VoiceOption("Despina", "Female", "Smooth & Calm"),
-    VoiceOption("Erinome", "Female", "Crisp & Clear"),
-    VoiceOption("Sulafat", "Female", "Warm & Friendly"),
-    // Male (Gents)
-    VoiceOption("Puck", "Male", "Upbeat & Friendly"),
-    VoiceOption("Charon", "Male", "Calm & Deep"),
-    VoiceOption("Fenrir", "Male", "Energetic & Bold"),
-    VoiceOption("Orus", "Male", "Steady & Firm"),
-    VoiceOption("Enceladus", "Male", "Soft & Natural"),
-    VoiceOption("Iapetus", "Male", "Clear & Direct"),
-    VoiceOption("Umbriel", "Male", "Relaxed & Easy"),
-    VoiceOption("Algieba", "Male", "Smooth & Gentle")
+    VoiceOption("Kore", "Female", "Warm & Clear"),
+    VoiceOption("Puck", "Male", "Friendly & Natural")
 )
 
 val DEFAULT_SCENARIOS = listOf(

@@ -76,25 +76,21 @@ class CallAudioRouter(context: Context) {
     /** Called by CallProximityManager when user lifts phone to ear or pulls it away. */
     fun onProximityChanged(nearEar: Boolean) {
         val current = _status.value
-        _status.value = current.copy(isNearEar = nearEar)
-        if (!isCallActive) return
-        // Only auto-switch between earpiece and speaker when no headset is connected
-        if (!current.headphonesConnected) {
-            if (nearEar && current.earpieceAvailable) {
-                routeHardware(AudioRouteMode.EARPIECE)
-                _status.value = _status.value.copy(
-                    activeRouteLabel = "Top Earpiece",
-                    isSpeakerOn = false,
-                    isNearEar = true
-                )
-            } else if (!nearEar && current.selectedMode == AudioRouteMode.SPEAKER) {
-                routeHardware(AudioRouteMode.SPEAKER)
-                _status.value = _status.value.copy(
-                    activeRouteLabel = "Speaker",
-                    isSpeakerOn = true,
-                    isNearEar = false
-                )
+        if (!isCallActive || current.headphonesConnected || current.selectedMode == AudioRouteMode.SPEAKER) {
+            if (current.isNearEar) {
+                _status.value = current.copy(isNearEar = false)
             }
+            return
+        }
+        _status.value = current.copy(isNearEar = nearEar)
+        // Only auto-switch to earpiece in AUTO or EARPIECE mode
+        if (nearEar && current.earpieceAvailable) {
+            routeHardware(AudioRouteMode.EARPIECE)
+            _status.value = _status.value.copy(
+                activeRouteLabel = "Top Earpiece",
+                isSpeakerOn = false,
+                isNearEar = true
+            )
         }
     }
 

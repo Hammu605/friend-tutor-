@@ -26,15 +26,18 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
@@ -80,6 +83,8 @@ fun ChatScreen(
     isMicRecording: Boolean,
     isTranscribing: Boolean,
     autoReadEnabled: Boolean,
+    showSpeakerButtons: Boolean = true,
+    showTranslateButtons: Boolean = true,
     playingTtsKey: String?,
     loadingTtsKey: String?,
     translatingChatId: String?,
@@ -93,6 +98,7 @@ fun ChatScreen(
     onToggleMicAndAutoSend: () -> Unit,
     onCancelMic: () -> Unit,
     onPlayTts: (String, String) -> Unit,
+    onOpenSettings: () -> Unit = {},
     onBackHome: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -120,7 +126,7 @@ fun ChatScreen(
             .background(MaterialTheme.colorScheme.background)
             .imePadding()
     ) {
-        // Minimal, crystal-clear social top bar (no overlap, clear labels)
+        // Clean 2-row social top bar — Back button + spacious title row + neat action chip row
         Surface(
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 2.dp,
@@ -130,58 +136,75 @@ fun ChatScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .padding(start = 6.dp, end = 14.dp, top = 8.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
+                    IconButton(
+                        onClick = onBackHome,
+                        modifier = Modifier.testTag("chat_back_button")
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.RecordVoiceOver,
-                                contentDescription = "AI Tutor avatar",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(21.dp)
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back"
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.RecordVoiceOver,
+                            contentDescription = "AI Tutor avatar",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "English Tutor",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF16A34A))
                             )
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
+                            Spacer(modifier = Modifier.width(5.dp))
                             Text(
-                                text = "English Tutor",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
+                                text = "Online · Tap any word for meaning",
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF16A34A))
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = "Online · Tap any word",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
                         }
                     }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.testTag("chat_open_settings_button")
                     ) {
-                        // Clearly labeled Auto-Speak chip so it's never confused with per-bubble Listen
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "Chat and button settings"
+                        )
+                    }
+                }
+
+                // Second row: spacious action chips so nothing overlaps or cuts off
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    item {
                         FilterChip(
                             selected = autoReadEnabled,
                             onClick = { onToggleAutoRead(!autoReadEnabled) },
@@ -198,10 +221,10 @@ fun ChatScreen(
                             },
                             label = {
                                 Text(
-                                    text = if (autoReadEnabled) "Auto ON" else "Auto",
+                                    text = if (autoReadEnabled) "Auto Speak: ON" else "Auto Speak: OFF",
                                     maxLines = 1,
                                     softWrap = false,
-                                    style = MaterialTheme.typography.labelSmall
+                                    style = MaterialTheme.typography.labelMedium
                                 )
                             },
                             colors = FilterChipDefaults.filterChipColors(
@@ -210,35 +233,38 @@ fun ChatScreen(
                             ),
                             modifier = Modifier.testTag("chat_autoread_toggle")
                         )
-
-                        FilterChip(
-                            selected = fullChatTranslation != null,
-                            onClick = onToggleTranslateAll,
-                            enabled = !isTranslatingFullChat,
-                            leadingIcon = {
-                                if (isTranslatingFullChat) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(14.dp),
-                                        strokeWidth = 2.dp
+                    }
+                    if (showTranslateButtons) {
+                        item {
+                            FilterChip(
+                                selected = fullChatTranslation != null,
+                                onClick = onToggleTranslateAll,
+                                enabled = !isTranslatingFullChat,
+                                leadingIcon = {
+                                    if (isTranslatingFullChat) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Translate,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        text = if (fullChatTranslation != null) "Hide ਪੰਜਾਬੀ" else "Translate All (ਪੰਜਾਬੀ)",
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        style = MaterialTheme.typography.labelMedium
                                     )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Translate,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                }
-                            },
-                            label = {
-                                Text(
-                                    text = if (fullChatTranslation != null) "Hide" else "All ਪੰਜਾਬੀ",
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                            },
-                            modifier = Modifier.testTag("chat_translate_all_button")
-                        )
+                                },
+                                modifier = Modifier.testTag("chat_translate_all_button")
+                            )
+                        }
                     }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
@@ -314,7 +340,9 @@ fun ChatScreen(
                         if (msg.text.isNotBlank()) onPlayTts("chat_${msg.id}", msg.text)
                     },
                     onTranslate = { onTranslateMessage(msg) },
-                    onWordTap = { word -> onWordTap(word, msg.text) }
+                    onWordTap = { word -> onWordTap(word, msg.text) },
+                    showSpeakerButtons = showSpeakerButtons,
+                    showTranslateButtons = showTranslateButtons
                 )
             }
         }

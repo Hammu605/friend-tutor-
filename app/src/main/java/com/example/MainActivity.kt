@@ -71,7 +71,9 @@ import com.example.audio.TtsAudioPlayer
 import com.example.audio.VoiceClipRecorder
 import com.example.auth.authStateFlow
 import com.example.auth.signOut
+import com.example.data.AiApiPoolStore
 import com.example.data.AppDestination
+import com.example.data.CallHistoryStore
 import com.example.data.GeminiTutorService
 import com.example.data.TutorRepository
 import com.example.data.UiState
@@ -79,17 +81,20 @@ import com.example.data.UserSettingsStore
 import com.example.ui.TutorViewModel
 import com.example.ui.components.NewSpeakerNameDialog
 import com.example.ui.components.WordDetailSheet
+import com.example.ui.screens.AiKeysScreen
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.CallHistoryScreen
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.DictationScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.LevelCheckScreen
 import com.example.ui.screens.LiveVoiceScreen
 import com.example.ui.screens.PhotoLearnScreen
-import com.example.ui.screens.ProfileSettingsSheet
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SpeakerVoicesScreen
 import com.example.ui.screens.TranscribeScreen
 import com.example.ui.screens.VocabScreen
-import com.example.ui.screens.VoiceAudioSettingsSheet
+import com.example.ui.screens.VoiceAudioSettingsScreen
 import com.example.ui.theme.LinguaSparkTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -171,9 +176,10 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                 val proximityManager = CallProximityManager(app.applicationContext) { nearEar ->
                     callAudioRouter.onProximityChanged(nearEar)
                 }
+                val apiPoolStore = AiApiPoolStore(app.applicationContext)
                 TutorViewModel(
                     repository = TutorRepository(db),
-                    aiService = GeminiTutorService(),
+                    aiService = GeminiTutorService(apiPoolStore = apiPoolStore),
                     ttsPlayer = TtsAudioPlayer(app.applicationContext),
                     voiceRecorder = VoiceClipRecorder(app.applicationContext),
                     callAudioRouter = callAudioRouter,
@@ -181,7 +187,9 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                     speakerStore = SpeakerProfileStore(app.applicationContext),
                     settingsStore = UserSettingsStore(app.applicationContext),
                     currentUserId = currentUserId,
-                    deviceTtsFallback = DeviceTtsFallback(app.applicationContext)
+                    deviceTtsFallback = DeviceTtsFallback(app.applicationContext),
+                    callHistoryStore = CallHistoryStore(app.applicationContext),
+                    apiPoolStore = apiPoolStore
                 )
             }
         }
@@ -195,8 +203,14 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
     }
 
     var currentDestination by remember { mutableStateOf(AppDestination.HOME) }
-    var showSettingsSheet by remember { mutableStateOf(false) }
-    var showVoiceAudioSheet by remember { mutableStateOf(false) }
+    var previousDestination by remember { mutableStateOf(AppDestination.HOME) }
+
+    fun navigateTo(dest: AppDestination) {
+        if (dest != currentDestination) {
+            previousDestination = currentDestination
+            currentDestination = dest
+        }
+    }
 
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
     val vocabState by viewModel.vocabState.collectAsStateWithLifecycle()
@@ -209,11 +223,16 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
     val isTestingFishVoice by viewModel.isTestingFishVoice.collectAsStateWithLifecycle()
     val fishStatusMessage by viewModel.fishStatusMessage.collectAsStateWithLifecycle()
     val audioRouteStatus by viewModel.audioRouteStatus.collectAsStateWithLifecycle()
+    val isNearEar by viewModel.isNearEar.collectAsStateWithLifecycle()
+    val callHistory by viewModel.callHistory.collectAsStateWithLifecycle()
+    val isScreenSharing by viewModel.isScreenSharing.collectAsStateWithLifecycle()
+    val aiPoolSnapshot by viewModel.aiPoolSnapshot.collectAsStateWithLifecycle()
+    val testingAiKeyId by viewModel.testingAiKeyId.collectAsStateWithLifecycle()
+    val aiKeyStatusMessage by viewModel.aiKeyStatusMessage.collectAsStateWithLifecycle()
     val savedSpeakerSamples by viewModel.savedSpeakerSamples.collectAsStateWithLifecycle()
     val playingSpeakerSampleId by viewModel.playingSpeakerSampleId.collectAsStateWithLifecycle()
     val wordLookupState by viewModel.wordLookupState.collectAsStateWithLifecycle()
 
-    val selectedScenario by viewModel.selectedScenario.collectAsStateWithLifecycle()
     val chatMessages by viewModel.chatMessages.collectAsStateWithLifecycle()
     val isChatSending by viewModel.isChatSending.collectAsStateWithLifecycle()
     val chatError by viewModel.chatError.collectAsStateWithLifecycle()
@@ -230,6 +249,9 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
     val liveLines by viewModel.liveLines.collectAsStateWithLifecycle()
     val liveFullPunjabi by viewModel.liveFullPunjabi.collectAsStateWithLifecycle()
     val isTranslatingLive by viewModel.isTranslatingLive.collectAsStateWithLifecycle()
+    val useFishAudioCall by viewModel.useFishAudioCall.collectAsStateWithLifecycle()
+    val isFishCallRecording by viewModel.isFishCallRecording.collectAsStateWithLifecycle()
+    val isFishCallProcessing by viewModel.isFishCallProcessing.collectAsStateWithLifecycle()
 
     val selectedPhotoBitmap by viewModel.selectedPhotoBitmap.collectAsStateWithLifecycle()
     val photoAnalysisState by viewModel.photoAnalysisState.collectAsStateWithLifecycle()
@@ -253,6 +275,13 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
     val vocabCount = (vocabState as? UiState.Success)?.data?.size ?: 0
 
     val isKeyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val isSubPageFullScreen = currentDestination in setOf(
+        AppDestination.SETTINGS,
+        AppDestination.VOICE_AUDIO,
+        AppDestination.CALL_HISTORY,
+        AppDestination.LEVEL_CHECK,
+        AppDestination.AI_KEYS
+    )
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 600.dp
@@ -264,7 +293,7 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
             contentWindowInsets = WindowInsets.safeDrawing.exclude(WindowInsets.ime),
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
-                if (!useNavRail && !isKeyboardOpen) {
+                if (!useNavRail && !isKeyboardOpen && !isSubPageFullScreen) {
                     NavigationBar(
                         windowInsets = WindowInsets.navigationBars,
                         containerColor = MaterialTheme.colorScheme.surface,
@@ -348,7 +377,7 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                                 source = "daily"
                             )
                         },
-                        onOpenSettings = { showSettingsSheet = true },
+                        onOpenSettings = { navigateTo(AppDestination.SETTINGS) },
                         onDeleteSession = { viewModel.deleteSession(it) }
                     )
 
@@ -359,6 +388,12 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         selectedScenario = liveScenario,
                         preferredVoice = profile?.preferredVoice ?: "Kore",
                         audioRouteStatus = audioRouteStatus,
+                        isNearEar = isNearEar,
+                        useFishAudioCall = useFishAudioCall,
+                        fishAudioAvailable = localPrefs.fishAudio.apiKey.isNotBlank(),
+                        isScreenSharing = isScreenSharing,
+                        isFishCallRecording = isFishCallRecording,
+                        isFishCallProcessing = isFishCallProcessing,
                         liveLines = liveLines,
                         liveFullPunjabi = liveFullPunjabi,
                         isTranslatingLive = isTranslatingLive,
@@ -374,12 +409,21 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         },
                         onPreviewVoice = { viewModel.previewVoice(it) },
                         onSelectAudioRoute = { viewModel.setAudioRouteMode(it) },
+                        onToggleFishAudioCall = { viewModel.toggleFishAudioCallMode() },
+                        onToggleFishCallSpeak = { viewModel.toggleFishCallSpeak() },
+                        onShareCameraBitmap = { viewModel.shareCameraFrameInLiveCall(it) },
+                        onStartScreenCast = { code, data -> viewModel.startScreenCast(context, code, data) },
+                        onStopScreenCast = { viewModel.stopScreenCast(context) },
+                        onOpenCallHistory = { navigateTo(AppDestination.CALL_HISTORY) },
                         onRefreshAudioDevices = { viewModel.refreshAudioDevices() },
                         onSendLiveNote = { viewModel.sendLiveTextNote(it) },
                         onTranslateLine = { viewModel.translateLiveLine(it) },
                         onToggleTranslateAll = { viewModel.toggleTranslateLiveFullChat() },
                         onStartCall = { viewModel.startLiveVoiceCall() },
-                        onEndCall = { viewModel.endLiveVoiceCall(saveSummary = true) },
+                        onEndCall = {
+                            viewModel.stopScreenCast(context)
+                            viewModel.endLiveVoiceCall(saveSummary = true)
+                        },
                         onBackHome = goHome
                     )
 
@@ -390,6 +434,8 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         isMicRecording = isChatMicRecording,
                         isTranscribing = isChatTranscribing,
                         autoReadEnabled = localPrefs.autoReadTutorReplies,
+                        showSpeakerButtons = localPrefs.showChatSpeakerButtons,
+                        showTranslateButtons = localPrefs.showChatTranslateButtons,
                         playingTtsKey = playingTtsKey,
                         loadingTtsKey = loadingTtsKey,
                         translatingChatId = translatingChatId,
@@ -403,6 +449,7 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         onToggleMicAndAutoSend = { viewModel.toggleChatMicAndAutoSend() },
                         onCancelMic = { viewModel.cancelChatMicRecording() },
                         onPlayTts = { k, t -> viewModel.toggleSpeakText(k, t, expressive = false) },
+                        onOpenSettings = { navigateTo(AppDestination.SETTINGS) },
                         onBackHome = goHome
                     )
 
@@ -500,48 +547,94 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         onAddWord = { w, ph, pos, def, ex ->
                             viewModel.saveVocabCard(w, ph, pos, def, ex, source = "manual")
                         },
+                        onOpenSettings = { navigateTo(AppDestination.SETTINGS) },
                         onBackHome = goHome
+                    )
+
+                    AppDestination.SETTINGS -> SettingsScreen(
+                        profile = profile,
+                        localPrefs = localPrefs,
+                        onBack = { currentDestination = if (previousDestination == AppDestination.SETTINGS) AppDestination.HOME else previousDestination },
+                        onSave = { level, goal, voice ->
+                            viewModel.updatePreferences(level, goal, voice)
+                        },
+                        onToggleAutoRead = { viewModel.setAutoReadTutorReplies(it) },
+                        onToggleChatSpeakerButtons = { viewModel.setShowChatSpeakerButtons(it) },
+                        onToggleChatTranslateButtons = { viewModel.setShowChatTranslateButtons(it) },
+                        onToggleUseFishAudio = { viewModel.setUseFishAudioGlobal(it) },
+                        onSelectTtsSpeed = { viewModel.setTtsSpeed(it) },
+                        onSelectAudioRoute = { viewModel.setAudioRouteMode(it) },
+                        onOpenAiKeys = { navigateTo(AppDestination.AI_KEYS) },
+                        onOpenVoiceAudio = { navigateTo(AppDestination.VOICE_AUDIO) },
+                        onOpenLevelCheck = { navigateTo(AppDestination.LEVEL_CHECK) },
+                        onOpenCallHistory = { navigateTo(AppDestination.CALL_HISTORY) },
+                        onOpenSpeakerVoices = { navigateTo(AppDestination.SPEAKERS) },
+                        onSignOut = {
+                            viewModel.stopSpeech()
+                            viewModel.stopScreenCast(context)
+                            viewModel.endLiveVoiceCall(saveSummary = false)
+                            signOut(credentialManager = credentialManager, scope = scope)
+                        }
+                    )
+
+                    AppDestination.VOICE_AUDIO -> VoiceAudioSettingsScreen(
+                        currentConfig = localPrefs.fishAudio,
+                        currentSpeed = localPrefs.ttsSpeed,
+                        loadedVoices = fishVoices,
+                        isLoadingVoices = isLoadingFishVoices,
+                        isTestingVoice = isTestingFishVoice,
+                        statusMessage = fishStatusMessage,
+                        onLoadVoices = { key, lang -> viewModel.loadFishVoices(key, lang) },
+                        onTestVoice = { cfg, spd -> viewModel.testFishVoice(cfg, spd) },
+                        onSave = { cfg, spd -> viewModel.saveFishAudioConfig(cfg, spd) },
+                        onBack = { currentDestination = AppDestination.SETTINGS }
+                    )
+
+                    AppDestination.CALL_HISTORY -> CallHistoryScreen(
+                        records = callHistory,
+                        playingTtsKey = playingTtsKey,
+                        onPlayLine = { k, t -> viewModel.toggleSpeakText(k, t, expressive = false) },
+                        onDeleteRecord = { viewModel.deleteCallHistory(it) },
+                        onDeleteRecords = { viewModel.deleteCallHistoryItems(it) },
+                        onDeleteAllRecords = { viewModel.deleteAllCallHistory() },
+                        onBack = {
+                            currentDestination = if (previousDestination == AppDestination.CALL_HISTORY) AppDestination.VOICE else previousDestination
+                        }
+                    )
+
+                    AppDestination.LEVEL_CHECK -> LevelCheckScreen(
+                        currentLevel = profile?.level ?: "B1",
+                        onApplyLevel = { detected ->
+                            viewModel.updatePreferences(
+                                level = detected,
+                                dailyGoalMinutes = profile?.dailyGoalMinutes?.toInt() ?: 15,
+                                preferredVoice = profile?.preferredVoice ?: "Kore"
+                            )
+                        },
+                        onBack = {
+                            currentDestination = if (previousDestination == AppDestination.LEVEL_CHECK) AppDestination.SETTINGS else previousDestination
+                        }
+                    )
+
+                    AppDestination.AI_KEYS -> AiKeysScreen(
+                        snapshot = aiPoolSnapshot,
+                        testingKeyId = testingAiKeyId,
+                        testStatusMessage = aiKeyStatusMessage,
+                        onToggleAutoRotate = { viewModel.setAiAutoRotate(it) },
+                        onToggleBuiltInEnabled = { viewModel.setBuiltInAiEnabled(it) },
+                        onResetBuiltInQuota = { viewModel.resetBuiltInAiQuota() },
+                        onAddKey = { viewModel.addOrUpdateAiKey(it) },
+                        onDeleteKey = { viewModel.deleteAiKey(it) },
+                        onToggleKeyEnabled = { id, en -> viewModel.toggleAiKeyEnabled(id, en) },
+                        onMoveKey = { id, up -> viewModel.moveAiKey(id, up) },
+                        onResetKeyQuota = { viewModel.resetAiKeyQuota(it) },
+                        onTestKey = { viewModel.testAiKey(it) },
+                        onCheckOpenRouterCredits = { viewModel.checkOpenRouterCredits(it) },
+                        onBack = { currentDestination = AppDestination.SETTINGS }
                     )
                 }
             }
         }
-    }
-
-    if (showSettingsSheet) {
-        ProfileSettingsSheet(
-            profile = profile,
-            localPrefs = localPrefs,
-            onDismiss = { showSettingsSheet = false },
-            onSave = { level, goal, voice ->
-                viewModel.updatePreferences(level, goal, voice)
-            },
-            onToggleAutoRead = { viewModel.setAutoReadTutorReplies(it) },
-            onSelectTtsSpeed = { viewModel.setTtsSpeed(it) },
-            onSelectAudioRoute = { viewModel.setAudioRouteMode(it) },
-            onSaveCustomKeys = { a, v, ep -> viewModel.saveOptionalCustomKeys(a, v, ep) },
-            onOpenVoiceAudio = { showVoiceAudioSheet = true },
-            onOpenSpeakerVoices = { currentDestination = AppDestination.SPEAKERS },
-            onSignOut = {
-                viewModel.stopSpeech()
-                viewModel.endLiveVoiceCall(saveSummary = false)
-                signOut(credentialManager = credentialManager, scope = scope)
-            }
-        )
-    }
-
-    if (showVoiceAudioSheet) {
-        VoiceAudioSettingsSheet(
-            currentConfig = localPrefs.fishAudio,
-            currentSpeed = localPrefs.ttsSpeed,
-            loadedVoices = fishVoices,
-            isLoadingVoices = isLoadingFishVoices,
-            isTestingVoice = isTestingFishVoice,
-            statusMessage = fishStatusMessage,
-            onLoadVoices = { key, lang -> viewModel.loadFishVoices(key, lang) },
-            onTestVoice = { cfg, spd -> viewModel.testFishVoice(cfg, spd) },
-            onSave = { cfg, spd -> viewModel.saveFishAudioConfig(cfg, spd) },
-            onDismiss = { showVoiceAudioSheet = false }
-        )
     }
 
     wordLookupState?.let { lookup ->

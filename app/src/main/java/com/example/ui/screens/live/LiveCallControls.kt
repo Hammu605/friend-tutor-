@@ -1,6 +1,7 @@
 package com.example.ui.screens.live
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,9 +16,14 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Hearing
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.ScreenShare
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -34,16 +40,23 @@ import com.example.audio.AudioRouteStatus
 import com.example.ui.LiveConnectionState
 
 /**
- * Authentic phone-call style bottom control dock:
- * Ear Mode (top earpiece + auto screen-off), Speaker, Voice picker (16 voices), and Start/End Call.
+ * Phone-call dock with Ear Mode, Speaker, Camera Share, Screen/Image Share, Voice Picker,
+ * and (in Fish.audio call mode) a dedicated Tap-to-Speak turn button.
  */
 @Composable
 fun LiveCallControls(
     liveState: LiveConnectionState,
     audioRouteStatus: AudioRouteStatus,
     preferredVoice: String,
+    useFishAudioCall: Boolean,
+    isScreenSharing: Boolean,
+    isFishCallRecording: Boolean,
+    isFishCallProcessing: Boolean,
     onSelectAudioRoute: (AudioRouteMode) -> Unit,
+    onShareCameraFrame: () -> Unit,
+    onToggleScreenShare: () -> Unit,
     onOpenVoicePicker: () -> Unit,
+    onToggleFishCallSpeak: () -> Unit,
     onStartCall: () -> Unit,
     onEndCall: () -> Unit
 ) {
@@ -54,7 +67,7 @@ fun LiveCallControls(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Real phone-call action icon row
+        // Real phone-call + Gemini-style Camera & full-screen Cast row (no extra button above End Call)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceEvenly,
@@ -80,13 +93,44 @@ fun LiveCallControls(
                 }
             )
             CallActionCircle(
-                icon = Icons.Rounded.RecordVoiceOver,
-                label = preferredVoice,
+                icon = Icons.Rounded.PhotoCamera,
+                label = "Camera",
                 active = false,
                 activeColor = MaterialTheme.colorScheme.tertiary,
-                testTag = "live_open_voice_picker",
-                onClick = onOpenVoicePicker
+                testTag = "live_share_camera",
+                onClick = onShareCameraFrame
             )
+            CallActionCircle(
+                icon = if (isScreenSharing) Icons.Rounded.Stop else Icons.Rounded.ScreenShare,
+                label = if (isScreenSharing) "Sharing" else "Screen",
+                active = isScreenSharing,
+                activeColor = Color(0xFFDC2626),
+                testTag = "live_share_screen",
+                onClick = onToggleScreenShare
+            )
+            if (isActive && useFishAudioCall) {
+                CallActionCircle(
+                    icon = if (isFishCallRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                    label = when {
+                        isFishCallProcessing -> "Thinking"
+                        isFishCallRecording -> "Send"
+                        else -> "Speak"
+                    },
+                    active = isFishCallRecording,
+                    activeColor = Color(0xFFEA580C),
+                    testTag = "live_fish_speak_button",
+                    onClick = { if (!isFishCallProcessing) onToggleFishCallSpeak() }
+                )
+            } else {
+                CallActionCircle(
+                    icon = Icons.Rounded.RecordVoiceOver,
+                    label = preferredVoice,
+                    active = false,
+                    activeColor = MaterialTheme.colorScheme.secondary,
+                    testTag = "live_open_voice_picker",
+                    onClick = onOpenVoicePicker
+                )
+            }
         }
 
         if (isActive) {
@@ -99,12 +143,12 @@ fun LiveCallControls(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .height(54.dp)
                     .testTag("end_live_call_button")
             ) {
                 Icon(Icons.Rounded.CallEnd, contentDescription = null, modifier = Modifier.size(22.dp))
                 Spacer(modifier = Modifier.width(10.dp))
-                Text("End Call & Save", style = MaterialTheme.typography.titleMedium)
+                Text("End Call", style = MaterialTheme.typography.titleMedium)
             }
         } else {
             Button(
@@ -116,12 +160,15 @@ fun LiveCallControls(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .height(54.dp)
                     .testTag("start_live_call_button")
             ) {
                 Icon(Icons.Rounded.Call, contentDescription = null, modifier = Modifier.size(22.dp))
                 Spacer(modifier = Modifier.width(10.dp))
-                Text("Start Live Call", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (useFishAudioCall) "Start Fish.audio Call" else "Start Live Call",
+                    style = MaterialTheme.typography.titleMedium
+                )
             }
         }
     }
@@ -143,24 +190,24 @@ private fun CallActionCircle(
         Surface(
             onClick = onClick,
             shape = CircleShape,
-            color = if (active) activeColor else Color.White.copy(alpha = 0.16f),
+            color = if (active) activeColor else Color.Black.copy(alpha = 0.50f),
             modifier = Modifier
-                .size(54.dp)
+                .size(50.dp)
                 .testTag(testTag)
         ) {
-            androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+            Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
                     tint = Color.White,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
         }
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.90f),
+            color = Color.White,
             maxLines = 1
         )
     }
