@@ -1,0 +1,95 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "English learner profile, preferences, and progress metrics.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "Learner display name (1..80 chars)." },
+        "email": { "type": "string", "description": "Optional user email from Google Sign-In." },
+        "level": {
+          "type": "string",
+          "enum": ["A1", "A2", "B1", "B2", "C1", "C2"],
+          "description": "CEFR English proficiency level."
+        },
+        "dailyGoalMinutes": { "type": "integer", "description": "Daily study goal in minutes (5..180)." },
+        "preferredVoice": {
+          "type": "string",
+          "enum": ["Kore", "Aoede", "Puck", "Charon", "Fenrir"],
+          "description": "Preferred Gemini voice for TTS and Live sessions."
+        },
+        "streakCount": { "type": "integer", "description": "Current consecutive practice day streak." },
+        "totalMinutes": { "type": "integer", "description": "Cumulative practice minutes." },
+        "totalWords": { "type": "integer", "description": "Cumulative saved vocabulary count." },
+        "todayMinutes": { "type": "integer", "description": "Minutes practiced on lastPracticeDate." },
+        "lastPracticeDate": { "type": "string", "description": "ISO local date string (YYYY-MM-DD)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "level", "dailyGoalMinutes", "preferredVoice", "streakCount", "totalMinutes", "totalWords", "todayMinutes", "lastPracticeDate", "createdAt", "updatedAt"]
+    },
+    "VocabCard": {
+      "title": "VocabCard",
+      "description": "Saved English vocabulary entry with IPA pronunciation and example.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "word": { "type": "string", "description": "English word or phrase (1..80 chars)." },
+        "phonetic": { "type": "string", "description": "IPA phonetic transcription." },
+        "partOfSpeech": { "type": "string", "description": "Part of speech (noun, verb, idiom, etc.)." },
+        "definition": { "type": "string", "description": "Learner-friendly English definition (1..500 chars)." },
+        "example": { "type": "string", "description": "Example sentence using the word." },
+        "source": {
+          "type": "string",
+          "enum": ["photo", "chat", "daily", "voice", "manual"],
+          "description": "Where the vocabulary card originated."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["learning", "mastered"],
+          "description": "Current mastery state."
+        },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "word", "phonetic", "partOfSpeech", "definition", "example", "source", "status", "createdAt", "updatedAt"]
+    },
+    "PracticeSession": {
+      "title": "PracticeSession",
+      "description": "Completed practice session from live voice, chat, photo analysis, or audio transcription.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "mode": {
+          "type": "string",
+          "enum": ["chat", "voice", "photo", "transcribe"],
+          "description": "Learning studio mode."
+        },
+        "title": { "type": "string", "description": "Session title (1..120 chars)." },
+        "summary": { "type": "string", "description": "Concise session summary." },
+        "transcript": { "type": "string", "description": "Conversation or audio transcript excerpt." },
+        "feedback": { "type": "string", "description": "Grammar, vocabulary, or pronunciation feedback." },
+        "durationSeconds": { "type": "integer", "description": "Duration in seconds (0..7200)." },
+        "score": { "type": "integer", "description": "Fluency or comprehension score (0..100)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "mode", "title", "summary", "transcript", "feedback", "durationSeconds", "score", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private learner profile, CEFR level, preferred voice, and progress totals."
+    },
+    "/users/{userId}/vocab/{wordId}": {
+      "schema": { "$ref": "#/entities/VocabCard" },
+      "description": "User's personal English vocabulary notebook."
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/PracticeSession" },
+      "description": "User's completed practice sessions and coaching feedback."
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "LinguaSpark",
+  "description": "AI-powered English tutor with live voice conversations, pronunciation TTS, audio transcription, photo learning, and synced progress.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
