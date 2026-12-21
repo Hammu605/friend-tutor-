@@ -3,6 +3,7 @@ package com.example.data
 import android.graphics.Bitmap
 import android.util.Log
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.AudioTranscriptionConfig
@@ -30,8 +31,8 @@ import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
 private const val TAG = "GeminiTutorService"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val PRIMARY_TIMEOUT_MS = 12_000L
+private const val FALLBACK_TIMEOUT_MS = 18_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -79,25 +80,53 @@ class GeminiTutorService(
             "rate limit" in m || "rate_limit" in m || "too many requests" in m || "exceeded" in m
     }
 
+    fun isBuiltInAvailable(): Boolean =
+        runCatching { FirebaseApp.getInstance() }.isSuccess
+
     /**
-     * Runs Built-in AI Studio first, then automatically cycles across all enabled external keys
-     * (Google Gemini, OpenRouter, Groq, Custom OpenAI) if quota is exhausted or paused.
+     * Extracts the first valid JSON object from a model reply, tolerating markdown fences or extra prose.
+     */
+    private fun extractJsonObject(raw: String): JSONObject? {
+        val clean = raw.trim()
+            .removePrefix("```json")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        runCatching { return JSONObject(clean) }
+        val start = clean.indexOf('{')
+        val end = clean.lastIndexOf('}')
+        if (start >= 0 && end > start) {
+            runCatching { return JSONObject(clean.substring(start, end + 1)) }
+        }
+        return null
+    }
+
+    /**
+     * Runs Built-in AI Studio first (when Firebase is configured & enabled), then automatically
+     * cycles across all enabled external keys (Google Gemini, OpenAI, Groq, OpenRouter, Custom).
      */
     private suspend fun executeWithApiPool(
         promptText: String,
         systemInstruction: String? = null,
         expectJson: Boolean = false,
+        history: List<Pair<Boolean, String>> = emptyList(),
         imageBitmap: Bitmap? = null,
         audioBytes: ByteArray? = null,
         audioMimeType: String? = null,
         builtInCall: suspend () -> String
     ): String {
+        val builtInReady = isBuiltInAvailable()
         val pool = apiPoolStore
-        if (pool == null) return builtInCall()
+        if (pool == null) {
+            if (!builtInReady) {
+                throw IllegalStateException("Add your Gemini, OpenAI, Groq, or OpenRouter API key in Settings → AI API Keys.")
+            }
+            return builtInCall()
+        }
         val snap = pool.refreshNow()
         var lastError: Exception? = null
 
-        if (snap.builtIn.isAvailableNow) {
+        if (builtInReady && snap.builtIn.isAvailableNow) {
             try {
                 val res = builtInCall()
                 pool.recordBuiltInSuccess()
@@ -123,6 +152,7 @@ class GeminiTutorService(
                     prompt = promptText,
                     systemInstruction = systemInstruction,
                     expectJson = expectJson,
+                    history = history,
                     imageBitmap = imageBitmap,
                     audioBytes = audioBytes,
                     audioMimeType = audioMimeType
@@ -139,7 +169,13 @@ class GeminiTutorService(
             }
         }
 
-        throw lastError ?: IllegalStateException("All AI API keys reached quota or are paused. Add or reset a key in Settings → AI API Keys & Quota.")
+        if (lastError != null) throw lastError
+        val hint = if (!builtInReady) {
+            "No AI API key configured yet. Go to Settings → AI API Keys & Quota to add your Gemini, OpenAI, Groq, or OpenRouter key."
+        } else {
+            "All AI API keys reached quota or are paused. Add or reset a key in Settings → AI API Keys & Quota."
+        }
+        throw IllegalStateException(hint)
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -208,11 +244,11 @@ class GeminiTutorService(
         )
 
     private val primaryChatModel by lazy {
-        buildChatModel("gemini-4-hydrogen", ThinkingLevel.LOW)
+        buildChatModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL)
     }
 
     private val fallbackChatModel by lazy {
-        buildChatModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL)
+        buildChatModel("gemini-4-hydrogen", ThinkingLevel.LOW)
     }
 
     suspend fun sendTutorChatTurn(
@@ -220,23 +256,39 @@ class GeminiTutorService(
         userMessage: String,
         scenario: TutorScenario,
         level: String,
+        imageBitmap: Bitmap? = null,
+        plainHistory: List<Pair<Boolean, String>> = emptyList(),
         onPartialUpdate: (String) -> Unit = {}
     ): TutorChatReply {
+        val screenNote = if (imageBitmap != null) {
+            "The user is currently sharing their phone screen (attached as an image). Refer to what you see on screen when relevant.\n"
+        } else ""
         val contextualPrompt =
-            "Learner CEFR level: $level. Auto-detect any topic shift (interview, travel, cafe, grammar, etc.) seamlessly.\n" +
+            "Scenario: ${scenario.title}. Learner CEFR level: $level. Auto-detect any topic shift seamlessly.\n" +
+                screenNote +
                 "Learner says: $userMessage"
 
         val jsonString = executeWithApiPool(
             promptText = contextualPrompt +
                 "\nReturn strictly valid JSON with keys: \"reply\" (string, 1-3 warm sentences with follow-up question), " +
                 "\"correction\" (string or empty), \"naturalUpgrade\" (string or empty).",
-            systemInstruction = "You are LinguaSpark, a warm, intelligent English tutor.",
+            systemInstruction = "You are LinguaSpark, a warm, intelligent English tutor that replies quickly like a real friend.",
             expectJson = true,
+            history = plainHistory,
+            imageBitmap = imageBitmap,
             builtInCall = {
                 runWithFallback(primaryChatModel, fallbackChatModel) { model ->
                     val chat = model.startChat(history = history)
                     val buffer = StringBuilder()
-                    chat.sendMessageStream(contextualPrompt).collect { chunk ->
+                    val msgContent = if (imageBitmap != null) {
+                        content {
+                            image(scaleBitmapSafely(imageBitmap, 768))
+                            text(contextualPrompt)
+                        }
+                    } else {
+                        content { text(contextualPrompt) }
+                    }
+                    chat.sendMessageStream(msgContent).collect { chunk ->
                         val delta = chunk.text
                         if (!delta.isNullOrEmpty()) {
                             buffer.append(delta)
@@ -252,8 +304,14 @@ class GeminiTutorService(
             throw IllegalStateException("Tutor returned an empty response.")
         }
 
-        val json = JSONObject(jsonString)
-        val reply = json.optString("reply").trim()
+        val json = extractJsonObject(jsonString)
+        if (json == null) {
+            // If an external model returned plain conversational text instead of JSON, use it gracefully!
+            return TutorChatReply(reply = jsonString.trim(), correction = null, naturalUpgrade = null)
+        }
+        val reply = json.optString("reply").trim().ifBlank {
+            jsonString.trim().takeUnless { it.startsWith("{") }.orEmpty()
+        }
         if (reply.isEmpty()) {
             throw IllegalStateException("Tutor response did not contain a reply.")
         }
@@ -343,7 +401,8 @@ class GeminiTutorService(
             throw IllegalStateException("Photo analysis returned an empty response.")
         }
 
-        val json = JSONObject(jsonString)
+        val json = extractJsonObject(jsonString)
+            ?: throw IllegalStateException("AI returned invalid JSON.")
         val vocabArray = json.optJSONArray("vocabulary")
         val vocabItems = buildList {
             if (vocabArray != null) {
@@ -457,7 +516,8 @@ class GeminiTutorService(
             throw IllegalStateException("Audio transcription returned an empty response.")
         }
 
-        val json = JSONObject(jsonString)
+        val json = extractJsonObject(jsonString)
+            ?: throw IllegalStateException("AI returned invalid JSON.")
         return AudioCoachingResult(
             transcript = json.optString("transcript").trim().ifBlank { "(No clear English speech detected)" },
             fluencyScore = json.optInt("fluencyScore", 75).coerceIn(0, 100),
@@ -566,7 +626,8 @@ class GeminiTutorService(
                 }
             }
         )
-        val json = JSONObject(jsonString)
+        val json = extractJsonObject(jsonString)
+            ?: throw IllegalStateException("AI returned invalid JSON.")
         return WordLookupResult(
             word = json.optString("word").trim().ifBlank { cleanWord },
             phonetic = json.optString("phonetic").trim(),
@@ -627,7 +688,8 @@ class GeminiTutorService(
                 }
             }
         )
-        val json = JSONObject(jsonString)
+        val json = extractJsonObject(jsonString)
+            ?: throw IllegalStateException("AI returned invalid JSON.")
         val arr = json.optJSONArray("lines")
         val lines = buildList {
             if (arr != null) {
@@ -662,7 +724,8 @@ class GeminiTutorService(
                 }
             }
         )
-        val json = JSONObject(jsonString)
+        val json = extractJsonObject(jsonString)
+            ?: throw IllegalStateException("AI returned invalid JSON.")
         val arr = json.optJSONArray("lines")
         val words = buildList {
             if (arr != null) {
@@ -762,7 +825,8 @@ class GeminiTutorService(
                 }
             }
         )
-        val json = JSONObject(jsonString)
+        val json = extractJsonObject(jsonString)
+            ?: throw IllegalStateException("AI returned invalid JSON.")
         val mistakesArr = json.optJSONArray("mistakes")
         val mistakes = buildList {
             if (mistakesArr != null) {
@@ -824,6 +888,9 @@ class GeminiTutorService(
     ): GeneratedSpeechAudio {
         val safeText = text.trim().take(1000)
         require(safeText.isNotEmpty()) { "Nothing to speak." }
+        if (!isBuiltInAvailable()) {
+            throw IllegalStateException("Built-in cloud voice needs Firebase config — using device voice.")
+        }
         val safeVoice = if (AVAILABLE_VOICES.any { it.name == voiceName }) voiceName else "Kore"
         val cacheKey = "$safeVoice|$expressive|$safeText"
         synchronized(ttsCache) {
@@ -862,6 +929,9 @@ class GeminiTutorService(
         scenario: TutorScenario,
         level: String
     ): LiveSession {
+        if (!isBuiltInAvailable()) {
+            throw IllegalStateException("Built-in Gemini Live needs Firebase config. Switch to Fish.audio / API Call Mode in Live header.")
+        }
         val safeVoice = if (AVAILABLE_VOICES.any { it.name == voiceName }) voiceName else "Kore"
         val liveModel = Firebase.ai.liveModel(
             modelName = "gemini-4-live",

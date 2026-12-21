@@ -1,5 +1,6 @@
 package com.example.ui.screens.live
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +17,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Translate
@@ -38,8 +41,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.data.LiveTranscriptLine
@@ -49,6 +54,8 @@ fun LiveCaptionsPanel(
     liveLines: List<LiveTranscriptLine>,
     liveFullPunjabi: String?,
     isTranslatingLive: Boolean,
+    isSendingNote: Boolean = false,
+    noteError: String? = null,
     onTranslateLine: (LiveTranscriptLine) -> Unit,
     onToggleTranslateAll: () -> Unit,
     onSendLiveNote: (String) -> Unit,
@@ -56,8 +63,18 @@ fun LiveCaptionsPanel(
 ) {
     val listState = rememberLazyListState()
     var noteInput by remember { mutableStateOf("") }
+    val keyboardController = LocalSoftwareKeyboardController.current
 
-    LaunchedEffect(liveLines.size, liveLines.lastOrNull()?.text) {
+    fun submitNote() {
+        val text = noteInput.trim()
+        if (text.isNotEmpty() && !isSendingNote) {
+            noteInput = ""
+            keyboardController?.hide()
+            onSendLiveNote(text)
+        }
+    }
+
+    LaunchedEffect(liveLines.size, liveLines.lastOrNull()?.text, isSendingNote) {
         if (liveLines.isNotEmpty()) {
             listState.animateScrollToItem(liveLines.lastIndex)
         }
@@ -84,7 +101,7 @@ fun LiveCaptionsPanel(
                 )
                 TextButton(
                     onClick = onToggleTranslateAll,
-                    enabled = liveLines.isNotEmpty() && !isTranslatingLive,
+                    enabled = liveLines.any { !it.isSystemNote } && !isTranslatingLive,
                     modifier = Modifier.testTag("live_translate_all_button")
                 ) {
                     if (isTranslatingLive) {
@@ -154,57 +171,112 @@ fun LiveCaptionsPanel(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(liveLines, key = { it.id }) { line ->
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = if (line.fromUser) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.80f)
-                            } else {
-                                Color.White.copy(alpha = 0.16f)
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 10.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                        if (line.isSystemNote) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = Color.White.copy(alpha = 0.14f)
                                 ) {
                                     Text(
-                                        text = if (line.fromUser) "You" else "Tutor",
+                                        text = line.text,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White.copy(alpha = 0.80f),
-                                        fontWeight = FontWeight.Bold
+                                        color = Color.White.copy(alpha = 0.85f),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                                     )
-                                    IconButton(
-                                        onClick = { onTranslateLine(line) },
-                                        modifier = Modifier.testTag("live_translate_line_${line.id}")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Translate,
-                                            contentDescription = "Translate this line to Punjabi",
-                                            tint = MaterialTheme.colorScheme.tertiaryContainer,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
                                 }
-                                Text(
-                                    text = line.text,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(end = 8.dp)
-                                )
-                                if (!line.punjabiTranslation.isNullOrBlank()) {
-                                    Spacer(modifier = Modifier.height(6.dp))
+                            }
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (line.fromUser) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.80f)
+                                } else {
+                                    Color.White.copy(alpha = 0.16f)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 10.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = if (line.fromUser) "You" else "Tutor",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.80f),
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        IconButton(
+                                            onClick = { onTranslateLine(line) },
+                                            modifier = Modifier.testTag("live_translate_line_${line.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Translate,
+                                                contentDescription = "Translate this line to Punjabi",
+                                                tint = MaterialTheme.colorScheme.tertiaryContainer,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
                                     Text(
-                                        text = line.punjabiTranslation,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                                        text = line.text,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = Color.White,
                                         modifier = Modifier.padding(end = 8.dp)
                                     )
+                                    if (!line.punjabiTranslation.isNullOrBlank()) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Text(
+                                            text = line.punjabiTranslation,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                                            modifier = Modifier.padding(end = 8.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
+                }
+            }
+
+            AnimatedVisibility(visible = isSendingNote) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = 8.dp, start = 4.dp)
+                ) {
+                    CircularProgressIndicator(
+                        color = MaterialTheme.colorScheme.secondary,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Tutor is replying...",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.86f)
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = !noteError.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                ) {
+                    Text(
+                        text = noteError.orEmpty(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
                 }
             }
 
@@ -219,6 +291,8 @@ fun LiveCaptionsPanel(
                     onValueChange = { noteInput = it },
                     placeholder = { Text("Type a message during call...", color = Color.White.copy(alpha = 0.6f)) },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { submitNote() }),
                     shape = RoundedCornerShape(50),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedTextColor = Color.White,
@@ -231,14 +305,8 @@ fun LiveCaptionsPanel(
                         .testTag("live_note_input")
                 )
                 IconButton(
-                    onClick = {
-                        val text = noteInput.trim()
-                        if (text.isNotEmpty()) {
-                            noteInput = ""
-                            onSendLiveNote(text)
-                        }
-                    },
-                    enabled = noteInput.isNotBlank(),
+                    onClick = { submitNote() },
+                    enabled = noteInput.isNotBlank() && !isSendingNote,
                     colors = IconButtonDefaults.iconButtonColors(
                         containerColor = MaterialTheme.colorScheme.secondary,
                         contentColor = Color.White,
@@ -247,10 +315,18 @@ fun LiveCaptionsPanel(
                     ),
                     modifier = Modifier.testTag("live_send_note_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Send,
-                        contentDescription = "Send text to live tutor"
-                    )
+                    if (isSendingNote) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                            contentDescription = "Send text to live tutor"
+                        )
+                    }
                 }
             }
         }

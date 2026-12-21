@@ -25,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +40,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.audio.AudioRouteMode
 import com.example.audio.AudioRouteStatus
@@ -74,6 +78,8 @@ fun LiveVoiceScreen(
     liveLines: List<LiveTranscriptLine>,
     liveFullPunjabi: String?,
     isTranslatingLive: Boolean,
+    isLiveNoteSending: Boolean = false,
+    liveNoteError: String? = null,
     playingTtsKey: String?,
     loadingTtsKey: String?,
     onSelectScenario: (TutorScenario) -> Unit,
@@ -103,6 +109,17 @@ fun LiveVoiceScreen(
     }
 
     LaunchedEffect(Unit) { onRefreshAudioDevices() }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                onRefreshAudioDevices()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val context = LocalContext.current
     var showVoicePicker by remember { mutableStateOf(false) }
@@ -214,6 +231,8 @@ fun LiveVoiceScreen(
                 liveLines = liveLines,
                 liveFullPunjabi = liveFullPunjabi,
                 isTranslatingLive = isTranslatingLive,
+                isSendingNote = isLiveNoteSending,
+                noteError = liveNoteError,
                 onTranslateLine = onTranslateLine,
                 onToggleTranslateAll = onToggleTranslateAll,
                 onSendLiveNote = onSendLiveNote,

@@ -15,6 +15,7 @@ enum class AiProvider(
     val displayName: String,
     val defaultBaseUrl: String,
     val defaultModel: String,
+    val presetModels: List<String>,
     val defaultDailyLimit: Int,
     val keyHint: String
 ) {
@@ -22,27 +23,48 @@ enum class AiProvider(
         displayName = "Google Gemini",
         defaultBaseUrl = "https://generativelanguage.googleapis.com",
         defaultModel = "gemini-2.5-flash",
+        presetModels = listOf(
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-lite",
+            "gemini-2.5-pro",
+            "gemini-3.5-flash-lite"
+        ),
         defaultDailyLimit = 20,
         keyHint = "AIzaSy..."
     ),
-    OPENROUTER(
-        displayName = "OpenRouter",
-        defaultBaseUrl = "https://openrouter.ai/api/v1",
-        defaultModel = "google/gemini-2.0-flash-exp:free",
-        defaultDailyLimit = 50,
-        keyHint = "sk-or-v1-..."
+    OPENAI(
+        displayName = "OpenAI",
+        defaultBaseUrl = "https://api.openai.com/v1",
+        defaultModel = "gpt-4o-mini",
+        presetModels = listOf("gpt-4o-mini", "gpt-4.1-mini", "gpt-4o"),
+        defaultDailyLimit = 100,
+        keyHint = "sk-..."
     ),
     GROQ(
         displayName = "Groq",
         defaultBaseUrl = "https://api.groq.com/openai/v1",
-        defaultModel = "llama-3.3-70b-versatile",
+        defaultModel = "llama-3.1-8b-instant",
+        presetModels = listOf("llama-3.1-8b-instant", "llama-3.3-70b-versatile", "gemma2-9b-it"),
         defaultDailyLimit = 100,
         keyHint = "gsk_..."
+    ),
+    OPENROUTER(
+        displayName = "OpenRouter",
+        defaultBaseUrl = "https://openrouter.ai/api/v1",
+        defaultModel = "google/gemini-2.5-flash",
+        presetModels = listOf(
+            "google/gemini-2.5-flash",
+            "openai/gpt-4o-mini",
+            "meta-llama/llama-3.3-70b-instruct"
+        ),
+        defaultDailyLimit = 50,
+        keyHint = "sk-or-v1-..."
     ),
     OPENAI_COMPAT(
         displayName = "Custom OpenAI",
         defaultBaseUrl = "https://api.openai.com/v1",
         defaultModel = "gpt-4o-mini",
+        presetModels = emptyList(),
         defaultDailyLimit = 100,
         keyHint = "sk-..."
     )
@@ -79,10 +101,11 @@ data class AiApiKeyEntry(
     val isAvailableNow: Boolean
         get() {
             if (!enabled || apiKey.isBlank()) return false
-            if (status == ApiKeyStatus.QUOTA_HIT && System.currentTimeMillis() < exhaustedUntilMs) {
+            val now = System.currentTimeMillis()
+            if ((status == ApiKeyStatus.QUOTA_HIT || status == ApiKeyStatus.ERROR) && now < exhaustedUntilMs) {
                 return false
             }
-            if (dailyLimit > 0 && usedToday >= dailyLimit && System.currentTimeMillis() < exhaustedUntilMs) {
+            if (dailyLimit > 0 && usedToday >= dailyLimit && now < exhaustedUntilMs) {
                 return false
             }
             return true
@@ -123,6 +146,7 @@ data class AiPoolSnapshot(
 fun todayKey(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
 private const val QUOTA_COOLDOWN_MS = 60L * 60L * 1000L // 1 hour auto-retry cooldown
+private const val ERROR_COOLDOWN_MS = 2L * 60L * 1000L // 2 min cooldown so broken keys don't stall every reply
 
 /**
  * Private device-local store for the multi-provider AI API fallback pool & daily quota tracker.
@@ -199,7 +223,7 @@ class AiApiPoolStore(context: Context) {
         var cur = b
         if (cur.lastResetDate != today) {
             cur = cur.copy(usedToday = 0, lastResetDate = today, status = ApiKeyStatus.READY, exhaustedUntilMs = 0L, lastError = null)
-        } else if (cur.status == ApiKeyStatus.QUOTA_HIT && now >= cur.exhaustedUntilMs) {
+        } else if ((cur.status == ApiKeyStatus.QUOTA_HIT || cur.status == ApiKeyStatus.ERROR) && now >= cur.exhaustedUntilMs && cur.exhaustedUntilMs > 0L) {
             cur = cur.copy(status = ApiKeyStatus.READY, exhaustedUntilMs = 0L, lastError = null)
         }
         return cur
@@ -215,7 +239,7 @@ class AiApiPoolStore(context: Context) {
                 exhaustedUntilMs = 0L,
                 lastError = null
             )
-        } else if (cur.status == ApiKeyStatus.QUOTA_HIT && now >= cur.exhaustedUntilMs && cur.enabled) {
+        } else if ((cur.status == ApiKeyStatus.QUOTA_HIT || cur.status == ApiKeyStatus.ERROR) && now >= cur.exhaustedUntilMs && cur.exhaustedUntilMs > 0L && cur.enabled) {
             cur = cur.copy(status = ApiKeyStatus.READY, exhaustedUntilMs = 0L, lastError = null)
         }
         if (!cur.enabled) cur = cur.copy(status = ApiKeyStatus.PAUSED)
@@ -225,7 +249,7 @@ class AiApiPoolStore(context: Context) {
     private fun computeActiveLabel(builtIn: BuiltInQuotaState, keys: List<AiApiKeyEntry>): String {
         if (builtIn.isAvailableNow) return "App Default (AI Studio)"
         val next = keys.firstOrNull { it.isAvailableNow }
-        return next?.let { "${it.label} (${it.provider.displayName})" } ?: "All keys cooling down (auto-retry)"
+        return next?.let { "${it.label} (${it.provider.displayName})" } ?: "No active API key (add one below)"
     }
 
     private fun persist(snap: AiPoolSnapshot) {
@@ -346,6 +370,7 @@ class AiApiPoolStore(context: Context) {
         } else {
             cur.builtIn.copy(
                 status = ApiKeyStatus.ERROR,
+                exhaustedUntilMs = System.currentTimeMillis() + ERROR_COOLDOWN_MS,
                 lastError = errorMsg.take(180)
             )
         }
@@ -418,6 +443,23 @@ class AiApiPoolStore(context: Context) {
     }
 
     @Synchronized
+    fun makeKeyPrimary(id: String) {
+        val cur = _snapshot.value
+        val idx = cur.keys.indexOfFirst { it.id == id }
+        if (idx == -1) return
+        val target = cur.keys[idx].copy(enabled = true, status = ApiKeyStatus.READY, exhaustedUntilMs = 0L, lastError = null)
+        val reordered = listOf(target) + cur.keys.filterNot { it.id == id }
+        val updated = cur.copy(
+            builtIn = cur.builtIn.copy(enabled = false, status = ApiKeyStatus.PAUSED),
+            keys = reordered,
+            activeSourceLabel = computeActiveLabel(cur.builtIn.copy(enabled = false, status = ApiKeyStatus.PAUSED), reordered),
+            lastSwitchMessage = "Using ${target.label} directly"
+        )
+        _snapshot.value = updated
+        persist(updated)
+    }
+
+    @Synchronized
     fun resetKeyQuota(id: String) {
         val cur = _snapshot.value
         val nextKeys = cur.keys.map {
@@ -483,6 +525,7 @@ class AiApiPoolStore(context: Context) {
                 } else {
                     it.copy(
                         status = ApiKeyStatus.ERROR,
+                        exhaustedUntilMs = System.currentTimeMillis() + ERROR_COOLDOWN_MS,
                         lastError = errorMsg.take(180)
                     )
                 }

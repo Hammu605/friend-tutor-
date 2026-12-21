@@ -78,7 +78,8 @@ data class LiveTranscriptLine(
     val fromUser: Boolean,
     val text: String,
     val punjabiTranslation: String? = null,
-    val isFinal: Boolean = true
+    val isFinal: Boolean = true,
+    val isSystemNote: Boolean = false
 )
 
 data class WordLookupResult(

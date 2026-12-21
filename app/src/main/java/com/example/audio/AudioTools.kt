@@ -31,11 +31,22 @@ class TtsAudioPlayer(private val context: Context) {
     private val _playingKey = MutableStateFlow<String?>(null)
     val playingKey: StateFlow<String?> = _playingKey.asStateFlow()
 
-    suspend fun playAudio(key: String, bytes: ByteArray, mimeType: String?, speed: Float = 1.0f) {
+    suspend fun playAudio(
+        key: String,
+        bytes: ByteArray,
+        mimeType: String?,
+        speed: Float = 1.0f,
+        useVoiceCommunication: Boolean = false
+    ) {
         stop()
         if (bytes.isEmpty()) return
         _playingKey.value = key
         val safeSpeed = speed.coerceIn(0.6f, 1.75f)
+        val audioUsage = if (useVoiceCommunication) {
+            AudioAttributes.USAGE_VOICE_COMMUNICATION
+        } else {
+            AudioAttributes.USAGE_MEDIA
+        }
 
         val isWav = (bytes.size >= 4 &&
             bytes[0] == 'R'.code.toByte() &&
@@ -67,7 +78,7 @@ class TtsAudioPlayer(private val context: Context) {
                         val mp = MediaPlayer().apply {
                             setAudioAttributes(
                                 AudioAttributes.Builder()
-                                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                                    .setUsage(audioUsage)
                                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                                     .build()
                             )
@@ -98,7 +109,7 @@ class TtsAudioPlayer(private val context: Context) {
                     val track = AudioTrack.Builder()
                         .setAudioAttributes(
                             AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setUsage(audioUsage)
                                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                                 .build()
                         )

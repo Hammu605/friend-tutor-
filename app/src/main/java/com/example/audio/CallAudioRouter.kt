@@ -200,6 +200,20 @@ class CallAudioRouter(context: Context) {
         )
     }
 
+    /**
+     * Re-asserts MODE_IN_COMMUNICATION and the selected Bluetooth/earpiece/speaker route
+     * after returning from system permission dialogs (e.g. MediaProjection screen-share picker).
+     */
+    fun reapplyCurrentRoute() {
+        if (!isCallActive) return
+        runCatching {
+            if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
+                audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            }
+        }.onFailure { Log.w(TAG, "Failed re-applying MODE_IN_COMMUNICATION", it) }
+        applyRoute(_status.value.selectedMode)
+    }
+
     fun stopCallRouting() {
         isCallActive = false
         runCatching {

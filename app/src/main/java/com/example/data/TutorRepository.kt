@@ -27,7 +27,7 @@ import java.util.Locale
 class TutorRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth
-) {
+) : TutorDataSource {
     private fun requireUserId(): String {
         return auth.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
@@ -41,7 +41,7 @@ class TutorRepository(
     private fun vocabCol(uid: String) = profileRef(uid).collection("vocab")
     private fun sessionsCol(uid: String) = profileRef(uid).collection("sessions")
 
-    fun observeProfile(userId: String): Flow<UserProfile?> = flow {
+    override fun observeProfile(userId: String): Flow<UserProfile?> = flow {
         val path = "users/$userId"
         emitAll(
             profileRef(userId)
@@ -67,7 +67,7 @@ class TutorRepository(
         )
     }
 
-    fun observeVocab(userId: String): Flow<List<VocabCard>> = flow {
+    override fun observeVocab(userId: String): Flow<List<VocabCard>> = flow {
         val path = "users/$userId/vocab"
         emitAll(
             vocabCol(userId)
@@ -92,7 +92,7 @@ class TutorRepository(
         )
     }
 
-    fun observeSessions(userId: String): Flow<List<PracticeSession>> = flow {
+    override fun observeSessions(userId: String): Flow<List<PracticeSession>> = flow {
         val path = "users/$userId/sessions"
         emitAll(
             sessionsCol(userId)
@@ -118,7 +118,7 @@ class TutorRepository(
         )
     }
 
-    suspend fun ensureProfileExists(): Result<Unit> {
+    override suspend fun ensureProfileExists(): Result<Unit> {
         var docPath = "users/unauthenticated"
         return try {
             val user = auth.currentUser
@@ -156,11 +156,11 @@ class TutorRepository(
         }
     }
 
-    suspend fun updatePreferences(
+    override suspend fun updatePreferences(
         level: String,
         dailyGoalMinutes: Int,
         preferredVoice: String,
-        displayName: String? = null
+        displayName: String?
     ): Result<Unit> {
         var docPath = "users/unauthenticated"
         return try {
@@ -188,7 +188,7 @@ class TutorRepository(
         }
     }
 
-    suspend fun recordPracticeMinutes(minutesAdded: Int): Result<Unit> {
+    override suspend fun recordPracticeMinutes(minutesAdded: Int): Result<Unit> {
         var docPath = "users/unauthenticated"
         return try {
             val uid = requireUserId()
@@ -227,7 +227,7 @@ class TutorRepository(
         }
     }
 
-    suspend fun saveVocabCard(
+    override suspend fun saveVocabCard(
         word: String,
         phonetic: String,
         partOfSpeech: String,
@@ -278,7 +278,7 @@ class TutorRepository(
         }
     }
 
-    suspend fun seedStarterVocabPack(onlyIfEmpty: Boolean = true): Result<Int> {
+    override suspend fun seedStarterVocabPack(onlyIfEmpty: Boolean): Result<Int> {
         var docPath = "users/unauthenticated/vocab"
         return try {
             val uid = requireUserId()
@@ -331,7 +331,7 @@ class TutorRepository(
         }
     }
 
-    suspend fun toggleVocabStatus(cardId: String, currentStatus: String): Result<Unit> {
+    override suspend fun toggleVocabStatus(cardId: String, currentStatus: String): Result<Unit> {
         var docPath = "users/unauthenticated/vocab/$cardId"
         return try {
             val uid = requireUserId()
@@ -354,7 +354,7 @@ class TutorRepository(
         }
     }
 
-    suspend fun deleteVocabCard(cardId: String): Result<Unit> {
+    override suspend fun deleteVocabCard(cardId: String): Result<Unit> {
         var docPath = "users/unauthenticated/vocab/$cardId"
         return try {
             val uid = requireUserId()
@@ -371,7 +371,7 @@ class TutorRepository(
         }
     }
 
-    suspend fun saveSession(
+    override suspend fun saveSession(
         mode: String,
         title: String,
         summary: String,
@@ -411,7 +411,7 @@ class TutorRepository(
         }
     }
 
-    suspend fun deleteSession(sessionId: String): Result<Unit> {
+    override suspend fun deleteSession(sessionId: String): Result<Unit> {
         var docPath = "users/unauthenticated/sessions/$sessionId"
         return try {
             val uid = requireUserId()

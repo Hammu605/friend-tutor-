@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -29,6 +31,7 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Visibility
@@ -64,23 +67,32 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.AiApiKeyEntry
 import com.example.data.AiPoolSnapshot
 import com.example.data.AiProvider
 import com.example.data.ApiKeyStatus
 import com.example.ui.components.EditorialBadge
+import java.util.UUID
 
 /**
- * Full-screen AI API Pool & Quota Manager.
- * Add Google Gemini, OpenRouter, Groq, or custom OpenAI-compatible API keys.
- * Automatically rotates to the next key when quota runs out and shows live remaining quota.
+ * Full-screen AI API Pool & Model Manager styled like english-tutor:
+ * - Pick Google Gemini, OpenAI, Groq, OpenRouter, or Custom OpenAI
+ * - 1-tap Load Models from the provider's API + quick model chips
+ * - Test API directly before saving
+ * - Edit, reorder, reset quota, or "Use Directly" (skip built-in) on any saved key
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AiKeysScreen(
     snapshot: AiPoolSnapshot,
+    isBuiltInRuntimeAvailable: Boolean = true,
     testingKeyId: String?,
     testStatusMessage: String?,
+    loadedModels: List<String> = emptyList(),
+    isLoadingModels: Boolean = false,
+    onLoadModels: (provider: AiProvider, apiKey: String, baseUrl: String) -> Unit = { _, _, _ -> },
+    onClearLoadedModels: () -> Unit = {},
     onToggleAutoRotate: (Boolean) -> Unit,
     onToggleBuiltInEnabled: (Boolean) -> Unit,
     onResetBuiltInQuota: () -> Unit,
@@ -88,6 +100,7 @@ fun AiKeysScreen(
     onDeleteKey: (String) -> Unit,
     onToggleKeyEnabled: (String, Boolean) -> Unit,
     onMoveKey: (id: String, moveUp: Boolean) -> Unit,
+    onMakeKeyPrimary: (String) -> Unit = {},
     onResetKeyQuota: (String) -> Unit,
     onTestKey: (AiApiKeyEntry) -> Unit,
     onCheckOpenRouterCredits: (AiApiKeyEntry) -> Unit,
@@ -97,6 +110,7 @@ fun AiKeysScreen(
     BackHandler { onBack() }
 
     var showAddForm by remember { mutableStateOf(snapshot.keys.isEmpty()) }
+    var editingId by remember { mutableStateOf<String?>(null) }
     var selectedProvider by remember { mutableStateOf(AiProvider.GEMINI) }
     var labelDraft by remember { mutableStateOf("") }
     var keyDraft by remember { mutableStateOf("") }
@@ -104,6 +118,39 @@ fun AiKeysScreen(
     var baseUrlDraft by remember { mutableStateOf(AiProvider.GEMINI.defaultBaseUrl) }
     var limitDraft by remember { mutableStateOf(AiProvider.GEMINI.defaultDailyLimit.toString()) }
     var revealNewKey by remember { mutableStateOf(false) }
+
+    fun resetForm() {
+        editingId = null
+        selectedProvider = AiProvider.GEMINI
+        labelDraft = ""
+        keyDraft = ""
+        modelDraft = AiProvider.GEMINI.defaultModel
+        baseUrlDraft = AiProvider.GEMINI.defaultBaseUrl
+        limitDraft = AiProvider.GEMINI.defaultDailyLimit.toString()
+        onClearLoadedModels()
+    }
+
+    fun startEdit(entry: AiApiKeyEntry) {
+        editingId = entry.id
+        selectedProvider = entry.provider
+        labelDraft = entry.label
+        keyDraft = entry.apiKey
+        modelDraft = entry.model
+        baseUrlDraft = entry.baseUrl
+        limitDraft = entry.dailyLimit.toString()
+        onClearLoadedModels()
+        showAddForm = true
+    }
+
+    fun buildDraftEntry(): AiApiKeyEntry = AiApiKeyEntry(
+        id = editingId ?: UUID.randomUUID().toString(),
+        label = labelDraft.trim().ifBlank { "${selectedProvider.displayName} #${snapshot.keys.size + 1}" },
+        provider = selectedProvider,
+        apiKey = keyDraft.trim(),
+        baseUrl = baseUrlDraft.trim().ifBlank { selectedProvider.defaultBaseUrl },
+        model = modelDraft.trim().ifBlank { selectedProvider.defaultModel },
+        dailyLimit = limitDraft.toIntOrNull()?.coerceAtLeast(1) ?: selectedProvider.defaultDailyLimit
+    )
 
     Column(
         modifier = modifier
@@ -129,7 +176,7 @@ fun AiKeysScreen(
                         }
                         Column {
                             Text(
-                                text = "AI API Keys & Quota",
+                                text = "AI API Keys & Models",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold
                             )
@@ -142,7 +189,10 @@ fun AiKeysScreen(
                         }
                     }
                     OutlinedButton(
-                        onClick = { showAddForm = !showAddForm },
+                        onClick = {
+                            if (showAddForm && editingId != null) resetForm()
+                            showAddForm = !showAddForm
+                        },
                         shape = RoundedCornerShape(50),
                         modifier = Modifier
                             .padding(end = 8.dp)
@@ -162,6 +212,23 @@ fun AiKeysScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            if (!isBuiltInRuntimeAvailable) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.85f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Standalone testing build: Built-in AI Studio is inactive (no google-services.json). Add your Gemini, OpenAI, Groq, or OpenRouter API key below — it will be used directly!",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+            }
+
             // Auto-rotation summary banner
             item {
                 Surface(
@@ -185,7 +252,7 @@ fun AiKeysScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "If one key finishes quota, the app automatically jumps to the next key and cycles back after cooldown.",
+                                    text = "Automatically jumps to your next enabled key if quota runs out or an error occurs.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer
                                 )
@@ -215,9 +282,10 @@ fun AiKeysScreen(
                 }
             }
 
-            // Add new API key card
+            // Add / Edit API key card (with Load Models chips + Test API like english-tutor)
             item {
                 AnimatedVisibility(visible = showAddForm) {
+                    val chipModels = (loadedModels + selectedProvider.presetModels).distinct()
                     Card(
                         shape = RoundedCornerShape(20.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -229,11 +297,20 @@ fun AiKeysScreen(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text(
-                                text = "Add Backup AI API Key",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (editingId != null) "Edit API Key" else "Add AI API Key",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (editingId != null) {
+                                    TextButton(onClick = { resetForm() }) { Text("Cancel Edit") }
+                                }
+                            }
                             Text(
                                 text = "Stored privately on this phone only. Never uploaded to any server.",
                                 style = MaterialTheme.typography.labelSmall,
@@ -249,6 +326,7 @@ fun AiKeysScreen(
                                             modelDraft = p.defaultModel
                                             baseUrlDraft = p.defaultBaseUrl
                                             limitDraft = p.defaultDailyLimit.toString()
+                                            onClearLoadedModels()
                                         },
                                         label = { Text(p.displayName, maxLines = 1, softWrap = false) },
                                         modifier = Modifier.testTag("ai_provider_${p.name.lowercase()}")
@@ -259,7 +337,7 @@ fun AiKeysScreen(
                             OutlinedTextField(
                                 value = labelDraft,
                                 onValueChange = { labelDraft = it },
-                                label = { Text("Label (e.g. Gemini Key 2)") },
+                                label = { Text("Label (e.g. My Gemini Key)") },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth().testTag("ai_key_label_input")
                             )
@@ -281,13 +359,35 @@ fun AiKeysScreen(
                                 modifier = Modifier.fillMaxWidth().testTag("ai_key_value_input")
                             )
 
+                            if (selectedProvider == AiProvider.OPENAI_COMPAT) {
+                                OutlinedTextField(
+                                    value = baseUrlDraft,
+                                    onValueChange = { baseUrlDraft = it },
+                                    label = { Text("HTTPS Endpoint (e.g. https://api.openai.com/v1)") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth().testTag("ai_key_url_input")
+                                )
+                            }
+
+                            if (chipModels.isNotEmpty()) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(chipModels, key = { it }) { m ->
+                                        FilterChip(
+                                            selected = modelDraft.trim() == m,
+                                            onClick = { modelDraft = m },
+                                            label = { Text(m, fontSize = 11.sp, maxLines = 1, softWrap = false) }
+                                        )
+                                    }
+                                }
+                            }
+
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 OutlinedTextField(
                                     value = modelDraft,
                                     onValueChange = { modelDraft = it },
-                                    label = { Text("Model") },
+                                    label = { Text("Model Name") },
                                     singleLine = true,
-                                    modifier = Modifier.weight(1.5f).testTag("ai_key_model_input")
+                                    modifier = Modifier.weight(1.6f).testTag("ai_key_model_input")
                                 )
                                 OutlinedTextField(
                                     value = limitDraft,
@@ -299,32 +399,42 @@ fun AiKeysScreen(
                                 )
                             }
 
-                            if (selectedProvider == AiProvider.OPENAI_COMPAT) {
-                                OutlinedTextField(
-                                    value = baseUrlDraft,
-                                    onValueChange = { baseUrlDraft = it },
-                                    label = { Text("HTTPS Base URL (e.g. https://api.openai.com/v1)") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth().testTag("ai_key_url_input")
-                                )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = {
+                                        onLoadModels(selectedProvider, keyDraft.trim(), baseUrlDraft.trim())
+                                    },
+                                    enabled = keyDraft.isNotBlank() && !isLoadingModels,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f).testTag("ai_load_models_button")
+                                ) {
+                                    if (isLoadingModels) {
+                                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                    }
+                                    Text(if (isLoadingModels) "Loading…" else "Load Models", maxLines = 1, softWrap = false)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        if (keyDraft.isNotBlank()) onTestKey(buildDraftEntry())
+                                    },
+                                    enabled = keyDraft.isNotBlank() && testingKeyId == null,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f).testTag("ai_test_draft_button")
+                                ) {
+                                    if (testingKeyId == editingId && testingKeyId != null) {
+                                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                    }
+                                    Text("Test API", maxLines = 1, softWrap = false)
+                                }
                             }
 
                             Button(
                                 onClick = {
-                                    val cleanKey = keyDraft.trim()
-                                    if (cleanKey.isNotEmpty()) {
-                                        onAddKey(
-                                            AiApiKeyEntry(
-                                                label = labelDraft.trim().ifBlank { "${selectedProvider.displayName} #${snapshot.keys.size + 1}" },
-                                                provider = selectedProvider,
-                                                apiKey = cleanKey,
-                                                baseUrl = baseUrlDraft.trim().ifBlank { selectedProvider.defaultBaseUrl },
-                                                model = modelDraft.trim().ifBlank { selectedProvider.defaultModel },
-                                                dailyLimit = limitDraft.toIntOrNull()?.coerceAtLeast(1) ?: selectedProvider.defaultDailyLimit
-                                            )
-                                        )
-                                        labelDraft = ""
-                                        keyDraft = ""
+                                    if (keyDraft.isNotBlank()) {
+                                        onAddKey(buildDraftEntry())
+                                        resetForm()
                                         showAddForm = false
                                     }
                                 },
@@ -337,7 +447,7 @@ fun AiKeysScreen(
                             ) {
                                 Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Save API Key to Rotation Pool")
+                                Text(if (editingId != null) "Update API Key" else "Save API Key")
                             }
                         }
                     }
@@ -371,7 +481,7 @@ fun AiKeysScreen(
                                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                                     )
-                                    StatusPill(b.status)
+                                    StatusPill(if (!isBuiltInRuntimeAvailable) ApiKeyStatus.PAUSED else b.status)
                                 }
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
@@ -380,27 +490,34 @@ fun AiKeysScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Used ${b.usedToday} / ${b.dailyLimit} today · ${b.remainingToday} left · Total ${b.totalUsed}",
+                                    text = if (!isBuiltInRuntimeAvailable) {
+                                        "Inactive in standalone build (active automatically inside AI Studio)."
+                                    } else {
+                                        "Used ${b.usedToday} / ${b.dailyLimit} today · ${b.remainingToday} left · Total ${b.totalUsed}"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             Switch(
-                                checked = b.enabled,
+                                checked = b.enabled && isBuiltInRuntimeAvailable,
+                                enabled = isBuiltInRuntimeAvailable,
                                 onCheckedChange = onToggleBuiltInEnabled,
                                 modifier = Modifier.testTag("ai_builtin_enable_switch")
                             )
                         }
 
-                        LinearProgressIndicator(
-                            progress = { progress },
-                            color = if (progress >= 0.9f || b.status == ApiKeyStatus.QUOTA_HIT) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(7.dp)
-                                .clip(RoundedCornerShape(50))
-                        )
+                        if (isBuiltInRuntimeAvailable) {
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                color = if (progress >= 0.9f || b.status == ApiKeyStatus.QUOTA_HIT) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(7.dp)
+                                    .clip(RoundedCornerShape(50))
+                            )
+                        }
 
                         if (!b.lastError.isNullOrBlank()) {
                             Text(
@@ -411,14 +528,16 @@ fun AiKeysScreen(
                             )
                         }
 
-                        Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                            TextButton(
-                                onClick = onResetBuiltInQuota,
-                                modifier = Modifier.testTag("ai_builtin_reset_button")
-                            ) {
-                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Reset Status")
+                        if (isBuiltInRuntimeAvailable) {
+                            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                                TextButton(
+                                    onClick = onResetBuiltInQuota,
+                                    modifier = Modifier.testTag("ai_builtin_reset_button")
+                                ) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Reset Status")
+                                }
                             }
                         }
                     }
@@ -434,7 +553,7 @@ fun AiKeysScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "No backup API keys added yet. Add Gemini, OpenRouter, Groq, or Custom keys above so LinguaSpark never stops when quota runs out.",
+                            text = "No API keys added yet. Add Gemini, OpenAI, Groq, OpenRouter, or Custom keys above so LinguaSpark replies fast and never stops on quota limits.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(14.dp)
@@ -464,7 +583,7 @@ fun AiKeysScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                         EditorialBadge(
-                                            label = "#${index + 2} ${entry.provider.displayName.uppercase()}",
+                                            label = "#${if (isBuiltInRuntimeAvailable && snapshot.builtIn.enabled) index + 2 else index + 1} ${entry.provider.displayName.uppercase()}",
                                             containerColor = MaterialTheme.colorScheme.secondaryContainer,
                                             contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                                         )
@@ -483,9 +602,7 @@ fun AiKeysScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.weight(1f, fill = false)
                                         )
-                                        IconButton(
-                                            onClick = { showRaw = !showRaw }
-                                        ) {
+                                        IconButton(onClick = { showRaw = !showRaw }) {
                                             Icon(
                                                 imageVector = if (showRaw) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                                                 contentDescription = "Toggle key visibility",
@@ -552,17 +669,26 @@ fun AiKeysScreen(
                                     }
                                     Text("Test", maxLines = 1, softWrap = false)
                                 }
+                                OutlinedButton(
+                                    onClick = { onMakeKeyPrimary(entry.id) },
+                                    shape = RoundedCornerShape(50)
+                                ) {
+                                    Text("Use First", maxLines = 1, softWrap = false)
+                                }
                                 if (entry.provider == AiProvider.OPENROUTER) {
                                     OutlinedButton(
                                         onClick = { onCheckOpenRouterCredits(entry) },
                                         shape = RoundedCornerShape(50),
                                         modifier = Modifier.testTag("ai_key_credits_${entry.id}")
                                     ) {
-                                        Text("Check Credits", maxLines = 1, softWrap = false)
+                                        Text("Credits", maxLines = 1, softWrap = false)
                                     }
                                 }
                                 TextButton(onClick = { onResetKeyQuota(entry.id) }) {
                                     Text("Reset Quota", maxLines = 1, softWrap = false)
+                                }
+                                IconButton(onClick = { startEdit(entry) }) {
+                                    Icon(Icons.Rounded.Edit, contentDescription = "Edit key")
                                 }
                                 if (index > 0) {
                                     IconButton(onClick = { onMoveKey(entry.id, true) }) {

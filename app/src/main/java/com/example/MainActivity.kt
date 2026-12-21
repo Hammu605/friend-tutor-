@@ -75,6 +75,8 @@ import com.example.data.AiApiPoolStore
 import com.example.data.AppDestination
 import com.example.data.CallHistoryStore
 import com.example.data.GeminiTutorService
+import com.example.data.LocalTutorRepository
+import com.example.data.TutorDataSource
 import com.example.data.TutorRepository
 import com.example.data.UiState
 import com.example.data.UserSettingsStore
@@ -97,6 +99,7 @@ import com.example.ui.screens.VocabScreen
 import com.example.ui.screens.VoiceAudioSettingsScreen
 import com.example.ui.theme.LinguaSparkTheme
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 
@@ -119,15 +122,23 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun AppContent() {
-    val auth = Firebase.auth
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
-    val user = currentUser
-
-    if (user == null) {
-        AuthScreen(onAuthSuccess = {})
+    val hasFirebase = remember {
+        runCatching { FirebaseApp.getInstance() }.isSuccess
+    }
+    if (!hasFirebase) {
+        // Standalone build without google-services.json: open cleanly in Local Mode (uses user's own API keys!)
+        AuthenticatedTutorApp(currentUserId = "local_user", useFirebase = false)
     } else {
-        key(user.uid) {
-            AuthenticatedTutorApp(currentUserId = user.uid)
+        val auth = Firebase.auth
+        val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+        val user = currentUser
+
+        if (user == null) {
+            AuthScreen(onAuthSuccess = {})
+        } else {
+            key(user.uid) {
+                AuthenticatedTutorApp(currentUserId = user.uid, useFirebase = true)
+            }
         }
     }
 }
@@ -158,7 +169,7 @@ private val RAIL_NAV_TABS = listOf(
 )
 
 @Composable
-private fun AuthenticatedTutorApp(currentUserId: String) {
+private fun AuthenticatedTutorApp(currentUserId: String, useFirebase: Boolean = true) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember { CredentialManager.create(context) }
@@ -170,15 +181,19 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
+                val dataSource: TutorDataSource = if (useFirebase) {
+                    val databaseId = app.getString(R.string.firestore_database_id)
+                    TutorRepository(FirebaseFirestore.getInstance(databaseId))
+                } else {
+                    LocalTutorRepository(app.applicationContext)
+                }
                 val callAudioRouter = CallAudioRouter(app.applicationContext)
                 val proximityManager = CallProximityManager(app.applicationContext) { nearEar ->
                     callAudioRouter.onProximityChanged(nearEar)
                 }
                 val apiPoolStore = AiApiPoolStore(app.applicationContext)
                 TutorViewModel(
-                    repository = TutorRepository(db),
+                    repository = dataSource,
                     aiService = GeminiTutorService(apiPoolStore = apiPoolStore),
                     ttsPlayer = TtsAudioPlayer(app.applicationContext),
                     voiceRecorder = VoiceClipRecorder(app.applicationContext),
@@ -229,6 +244,8 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
     val aiPoolSnapshot by viewModel.aiPoolSnapshot.collectAsStateWithLifecycle()
     val testingAiKeyId by viewModel.testingAiKeyId.collectAsStateWithLifecycle()
     val aiKeyStatusMessage by viewModel.aiKeyStatusMessage.collectAsStateWithLifecycle()
+    val loadedAiModels by viewModel.loadedAiModels.collectAsStateWithLifecycle()
+    val isLoadingAiModels by viewModel.isLoadingAiModels.collectAsStateWithLifecycle()
     val savedSpeakerSamples by viewModel.savedSpeakerSamples.collectAsStateWithLifecycle()
     val playingSpeakerSampleId by viewModel.playingSpeakerSampleId.collectAsStateWithLifecycle()
     val wordLookupState by viewModel.wordLookupState.collectAsStateWithLifecycle()
@@ -249,6 +266,8 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
     val liveLines by viewModel.liveLines.collectAsStateWithLifecycle()
     val liveFullPunjabi by viewModel.liveFullPunjabi.collectAsStateWithLifecycle()
     val isTranslatingLive by viewModel.isTranslatingLive.collectAsStateWithLifecycle()
+    val isLiveNoteSending by viewModel.isLiveNoteSending.collectAsStateWithLifecycle()
+    val liveNoteError by viewModel.liveNoteError.collectAsStateWithLifecycle()
     val useFishAudioCall by viewModel.useFishAudioCall.collectAsStateWithLifecycle()
     val isFishCallRecording by viewModel.isFishCallRecording.collectAsStateWithLifecycle()
     val isFishCallProcessing by viewModel.isFishCallProcessing.collectAsStateWithLifecycle()
@@ -397,6 +416,8 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         liveLines = liveLines,
                         liveFullPunjabi = liveFullPunjabi,
                         isTranslatingLive = isTranslatingLive,
+                        isLiveNoteSending = isLiveNoteSending,
+                        liveNoteError = liveNoteError,
                         playingTtsKey = playingTtsKey,
                         loadingTtsKey = loadingTtsKey,
                         onSelectScenario = { viewModel.selectLiveScenario(it) },
@@ -573,7 +594,11 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                             viewModel.stopSpeech()
                             viewModel.stopScreenCast(context)
                             viewModel.endLiveVoiceCall(saveSummary = false)
-                            signOut(credentialManager = credentialManager, scope = scope)
+                            if (useFirebase) {
+                                signOut(credentialManager = credentialManager, scope = scope)
+                            } else {
+                                currentDestination = AppDestination.HOME
+                            }
                         }
                     )
 
@@ -618,8 +643,13 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
 
                     AppDestination.AI_KEYS -> AiKeysScreen(
                         snapshot = aiPoolSnapshot,
+                        isBuiltInRuntimeAvailable = viewModel.isBuiltInAiAvailable,
                         testingKeyId = testingAiKeyId,
                         testStatusMessage = aiKeyStatusMessage,
+                        loadedModels = loadedAiModels,
+                        isLoadingModels = isLoadingAiModels,
+                        onLoadModels = { prov, key, url -> viewModel.loadAiModels(prov, key, url) },
+                        onClearLoadedModels = { viewModel.clearLoadedAiModels() },
                         onToggleAutoRotate = { viewModel.setAiAutoRotate(it) },
                         onToggleBuiltInEnabled = { viewModel.setBuiltInAiEnabled(it) },
                         onResetBuiltInQuota = { viewModel.resetBuiltInAiQuota() },
@@ -627,6 +657,7 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         onDeleteKey = { viewModel.deleteAiKey(it) },
                         onToggleKeyEnabled = { id, en -> viewModel.toggleAiKeyEnabled(id, en) },
                         onMoveKey = { id, up -> viewModel.moveAiKey(id, up) },
+                        onMakeKeyPrimary = { viewModel.makeAiKeyPrimary(it) },
                         onResetKeyQuota = { viewModel.resetAiKeyQuota(it) },
                         onTestKey = { viewModel.testAiKey(it) },
                         onCheckOpenRouterCredits = { viewModel.checkOpenRouterCredits(it) },

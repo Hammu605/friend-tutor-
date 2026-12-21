@@ -1,5 +1,6 @@
 package com.example.audio
 
+import android.Manifest
 import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
@@ -8,6 +9,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
@@ -18,12 +20,14 @@ import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.util.DisplayMetrics
 import android.util.Log
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,19 +40,22 @@ private const val ACTION_START = "com.example.action.START_SCREEN_SHARE"
 private const val ACTION_STOP = "com.example.action.STOP_SCREEN_SHARE"
 private const val EXTRA_RESULT_CODE = "result_code"
 private const val EXTRA_RESULT_DATA = "result_data"
-private const val FRAME_INTERVAL_MS = 2200L
+private const val FRAME_INTERVAL_MS = 3000L
 
 /**
- * Real full-screen MediaProjection foreground service (like Google Gemini live screen sharing).
- * Streams downscaled JPEG frames of the user's phone display (or single chosen app) to the active Live Call.
+ * Full-screen MediaProjection foreground service running capture/JPEG encoding on a
+ * dedicated background HandlerThread so voice audio & UI never stutter.
+ * Also keeps [latestFrameBytes] updated for Fish.audio / external API call modes.
  */
 class ScreenShareService : Service() {
 
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
+    private var captureThread: HandlerThread? = null
+    private var captureHandler: Handler? = null
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var lastFrameSentAtMs = 0L
+    @Volatile private var lastFrameSentAtMs = 0L
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -102,13 +109,41 @@ class ScreenShareService : Service() {
             .build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
+            val hasMic = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && hasMic) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            } else {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-            )
+            }
+            try {
+                startForeground(NOTIFICATION_ID, notification, serviceType)
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Combined FGS type failed; falling back to mediaProjection only", e)
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                )
+            }
         } else {
             startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun getScreenDimensions(): Triple<Int, Int, Int> {
+        val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = wm.maximumWindowMetrics.bounds
+            val dpi = resources.configuration.densityDpi
+            Triple(bounds.width().coerceAtLeast(320), bounds.height().coerceAtLeast(480), dpi)
+        } else {
+            val metrics = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            wm.defaultDisplay.getRealMetrics(metrics)
+            Triple(metrics.widthPixels.coerceAtLeast(320), metrics.heightPixels.coerceAtLeast(480), metrics.densityDpi)
         }
     }
 
@@ -120,13 +155,16 @@ class ScreenShareService : Service() {
             mediaProjection = projection
             projection.registerCallback(projectionCallback, mainHandler)
 
-            val metrics = DisplayMetrics()
-            val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-            @Suppress("DEPRECATION")
-            wm.defaultDisplay.getRealMetrics(metrics)
-            val targetWidth = 720
-            val scale = targetWidth.toFloat() / metrics.widthPixels.coerceAtLeast(1).toFloat()
-            val targetHeight = (metrics.heightPixels * scale).toInt().coerceAtLeast(320).let {
+            // Process ImageReader frames on a background thread so live call audio never stutters
+            val thread = HandlerThread("ScreenShareCapture").apply { start() }
+            captureThread = thread
+            val bgHandler = Handler(thread.looper)
+            captureHandler = bgHandler
+
+            val (screenW, screenH, densityDpi) = getScreenDimensions()
+            val targetWidth = 540
+            val scale = targetWidth.toFloat() / screenW.toFloat()
+            val targetHeight = (screenH * scale).toInt().coerceAtLeast(320).let {
                 if (it % 2 == 0) it else it + 1
             }
 
@@ -140,14 +178,16 @@ class ScreenShareService : Service() {
                     lastFrameSentAtMs = now
                     val plane = image.planes.firstOrNull() ?: return@setOnImageAvailableListener
                     val buffer = plane.buffer
-                    val pixelStride = plane.pixelStride
+                    val pixelStride = plane.pixelStride.coerceAtLeast(1)
                     val rowStride = plane.rowStride
-                    val rowPadding = rowStride - pixelStride * targetWidth
+                    val rowPadding = (rowStride - pixelStride * targetWidth).coerceAtLeast(0)
+                    val paddedWidth = targetWidth + rowPadding / pixelStride
                     val paddedBitmap = Bitmap.createBitmap(
-                        targetWidth + rowPadding / pixelStride,
+                        paddedWidth,
                         targetHeight,
                         Bitmap.Config.ARGB_8888
                     )
+                    buffer.rewind()
                     paddedBitmap.copyPixelsFromBuffer(buffer)
                     val cropped = if (rowPadding > 0) {
                         Bitmap.createBitmap(paddedBitmap, 0, 0, targetWidth, targetHeight).also {
@@ -155,26 +195,27 @@ class ScreenShareService : Service() {
                         }
                     } else paddedBitmap
                     val out = ByteArrayOutputStream()
-                    cropped.compress(Bitmap.CompressFormat.JPEG, 70, out)
+                    cropped.compress(Bitmap.CompressFormat.JPEG, 60, out)
                     val jpeg = out.toByteArray()
                     cropped.recycle()
+                    _latestFrameBytes.value = jpeg
                     onFrameCaptured?.invoke(jpeg)
                 } catch (e: Exception) {
                     Log.w(TAG, "Frame capture failed", e)
                 } finally {
                     image.close()
                 }
-            }, mainHandler)
+            }, bgHandler)
 
             virtualDisplay = projection.createVirtualDisplay(
                 "LinguaSparkScreenCast",
                 targetWidth,
                 targetHeight,
-                metrics.densityDpi,
+                densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                 reader.surface,
                 null,
-                mainHandler
+                bgHandler
             )
             _isSharing.value = true
         }.onFailure {
@@ -185,13 +226,18 @@ class ScreenShareService : Service() {
 
     private fun stopSharingInternal() {
         _isSharing.value = false
+        _latestFrameBytes.value = null
         runCatching { virtualDisplay?.release() }
         virtualDisplay = null
+        runCatching { imageReader?.setOnImageAvailableListener(null, null) }
         runCatching { imageReader?.close() }
         imageReader = null
         runCatching { mediaProjection?.unregisterCallback(projectionCallback) }
         runCatching { mediaProjection?.stop() }
         mediaProjection = null
+        runCatching { captureThread?.quitSafely() }
+        captureThread = null
+        captureHandler = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -213,16 +259,22 @@ class ScreenShareService : Service() {
 
     override fun onDestroy() {
         _isSharing.value = false
+        _latestFrameBytes.value = null
         runCatching { virtualDisplay?.release() }
+        runCatching { imageReader?.setOnImageAvailableListener(null, null) }
         runCatching { imageReader?.close() }
         runCatching { mediaProjection?.unregisterCallback(projectionCallback) }
         runCatching { mediaProjection?.stop() }
+        runCatching { captureThread?.quitSafely() }
         super.onDestroy()
     }
 
     companion object {
         private val _isSharing = MutableStateFlow(false)
         val isSharing: StateFlow<Boolean> = _isSharing.asStateFlow()
+
+        private val _latestFrameBytes = MutableStateFlow<ByteArray?>(null)
+        val latestFrameBytes: StateFlow<ByteArray?> = _latestFrameBytes.asStateFlow()
 
         @Volatile
         var onFrameCaptured: ((ByteArray) -> Unit)? = null
@@ -241,12 +293,16 @@ class ScreenShareService : Service() {
         }
 
         fun stop(context: Context) {
-            if (!_isSharing.value) return
+            if (!_isSharing.value) {
+                _latestFrameBytes.value = null
+                return
+            }
             val intent = Intent(context, ScreenShareService::class.java).apply {
                 action = ACTION_STOP
             }
             runCatching { context.startService(intent) }
             _isSharing.value = false
+            _latestFrameBytes.value = null
         }
     }
 }

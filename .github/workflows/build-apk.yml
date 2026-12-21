@@ -1,0 +1,88 @@
+name: Build Friend Tutor APK
+
+on:
+  push:
+    branches: [ "testing" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Accept Android SDK licenses & install required SDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "platforms;android-37" "build-tools;36.0.0" || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list_installed | head -n 40
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+
+      - name: Prepare signing keystore (if secret configured)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/friendtutor.jks"
+            echo "KEYSTORE_PATH=$RUNNER_TEMP/friendtutor.jks" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "Using repository signing keystore secret."
+          else
+            echo "KEYSTORE_BASE64 not set; building with fallback debug keystore."
+          fi
+
+      - name: Build Signed APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Prepare versioned APK
+        run: cp app/build/outputs/apk/release/app-release.apk Friend-Tutor-v1.0.0-test.1.apk
+
+      - name: Verify APK signature
+        run: |
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort | tail -n 1)
+          "$APKSIGNER" verify --print-certs Friend-Tutor-v1.0.0-test.1.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Friend-Tutor-v1.0.0-test.1
+          path: Friend-Tutor-v1.0.0-test.1.apk
+
+      - name: Create GitHub Prerelease v1.0.0-test.1
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0-test.1
+          name: "Friend Tutor v1.0.0-test.1 (testing)"
+          body: |
+            **Testing branch (`v1.0.0-test.1`)** — `main` untouched.
+
+            ### Fixes & Improvements
+            - **In-call typing fixed:** Added keyboard Send action, live "Tutor is replying..." indicator, inline error banner, fast `MINIMAL` thinking / tighter timeouts, full history passed to external keys, and replies no longer dropped silently.
+            - **Screen Share no longer stops voice:** Capture/JPEG runs on background `HandlerThread` with lighter frames + backpressure guard, `FOREGROUND_SERVICE_MICROPHONE` kept alive, Bluetooth/audio route re-applied on resume, `USAGE_VOICE_COMMUNICATION` during live calls, AND Fish.audio/external API call modes now receive the active screen-share frame!
+            - **API Keys matching `english-tutor`:** Added OpenAI preset, fresh default models, 1-tap **Load Models** + model chips, **Test API** before saving, **Edit** existing keys, **Use First** button, and fast error cooldowns.
+            - **Safe Local Mode fallback:** Works cleanly without committing `google-services.json` (AI Studio still uses its own injected `google-services.json` automatically!).
+          files: Friend-Tutor-v1.0.0-test.1.apk
+          draft: false
+          prerelease: true
