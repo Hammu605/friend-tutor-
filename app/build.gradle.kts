@@ -16,9 +16,10 @@ android {
     applicationId = "com.aistudio.englishtutor.lxqvrk"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 2
+    versionName = "1.0.0"
 
+    manifestPlaceholders["appLabel"] = "@string/app_name"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
@@ -51,6 +52,11 @@ android {
       isCrunchPngs = false
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      if (System.getenv("TEST_APP_SUFFIX") == "true") {
+        applicationIdSuffix = ".test"
+        versionNameSuffix = "-test"
+        manifestPlaceholders["appLabel"] = "Friend Tutor Test"
+      }
       // Preserve AI Studio release signingConfig whenever the keystore exists
       val relConfig = signingConfigs.getByName("release")
       signingConfig = if (relConfig.storeFile?.exists() == true) relConfig else signingConfigs.getByName("debug")
