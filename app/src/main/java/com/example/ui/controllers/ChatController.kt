@@ -79,6 +79,9 @@ class ChatController(
     private val _wordLookupState = MutableStateFlow<UiState<WordLookupResult>?>(null)
     val wordLookupState: StateFlow<UiState<WordLookupResult>?> = _wordLookupState.asStateFlow()
 
+    private val _wordLookupContext = MutableStateFlow("")
+    val wordLookupContext: StateFlow<String> = _wordLookupContext.asStateFlow()
+
     private val chatHistory = mutableListOf<Content>()
     private var chatStartedAtMs: Long = System.currentTimeMillis()
     private var userTurnsSinceMemoryExtract: Int = 0
@@ -229,6 +232,7 @@ class ChatController(
         val lang = targetLanguage?.trim()?.takeIf { it.isNotEmpty() } ?: prefsProvider().preferredLanguage
         lastLookupWord = cleaned
         lastLookupContext = contextSentence
+        _wordLookupContext.value = contextSentence.trim()
         _wordLookupState.value = UiState.Loading
         scope.launch {
             try {
@@ -256,6 +260,7 @@ class ChatController(
 
     fun dismissWordLookup() {
         _wordLookupState.value = null
+        _wordLookupContext.value = ""
     }
 
     fun toggleChatMicAndAutoSend() {

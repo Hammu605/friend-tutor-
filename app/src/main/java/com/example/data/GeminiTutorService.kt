@@ -647,7 +647,7 @@ class GeminiTutorService(
         if (clean.isEmpty()) return ""
         val langLabel = targetLanguage.trim().ifBlank { "Punjabi" }
         val scriptHint = languageWithScriptHint(langLabel)
-        val prompt = "Translate the following English text into natural, easy-to-read $scriptHint. " +
+        val prompt = "Translate the following text into natural, easy-to-read $scriptHint. " +
             "Return ONLY the $langLabel translation, preserving line breaks if present.\n\n$clean"
         return executeWithApiPool(
             promptText = prompt,
@@ -697,7 +697,7 @@ class GeminiTutorService(
         val cleanWord = word.trim().take(60)
         val langLabel = targetLanguage.trim().ifBlank { "Punjabi" }
         val scriptHint = languageWithScriptHint(langLabel)
-        val prompt = "Explain the English word \"$cleanWord\" for a CEFR $level learner whose native language is $scriptHint. " +
+        val prompt = "Explain the word \"$cleanWord\" (from any language or slang) for a CEFR $level learner whose native language is $scriptHint. " +
             "Provide \"translatedMeaning\" written in natural $scriptHint. " +
             "Context sentence: \"$contextSentence\". Return structured JSON matching the schema."
         val jsonString = executeWithApiPool(
@@ -738,6 +738,46 @@ class GeminiTutorService(
         targetLanguage = targetLanguage,
         level = level
     )
+
+    suspend fun askAboutSongLyrics(
+        songTitle: String,
+        lyrics: String,
+        question: String,
+        targetLanguage: String = "Punjabi",
+        level: String = "B1"
+    ): String {
+        val cleanTitle = songTitle.trim().ifBlank { "this song" }.take(120)
+        val cleanLyrics = lyrics.trim().take(5000)
+        val cleanQuestion = question.trim().take(600)
+        val langLabel = targetLanguage.trim().ifBlank { "Punjabi" }
+        val scriptHint = languageWithScriptHint(langLabel)
+        val prompt = buildString {
+            appendLine("You are a warm, helpful language tutor helping a CEFR $level learner understand song lyrics.")
+            appendLine("Song title: \"$cleanTitle\"")
+            if (cleanLyrics.isNotBlank()) {
+                appendLine("Lyrics:")
+                appendLine(cleanLyrics)
+                appendLine()
+            } else {
+                appendLine("(No lyrics were pasted yet — answer based on the song title or politely ask the learner to paste lyrics.)")
+                appendLine()
+            }
+            appendLine("Learner's preferred explanation language: $scriptHint (use simple English unless the learner asks for $langLabel or a translation).")
+            appendLine("Learner question: $cleanQuestion")
+            appendLine("Rules: Answer clearly and naturally in 2–5 short sentences or concise bullet points. Quote exact lines from the lyrics when helpful. No markdown bold stars (**).")
+        }
+        val raw = executeWithApiPool(
+            promptText = prompt,
+            expectJson = false,
+            builtInCall = {
+                val response = runWithFallback(primaryAudioModelText, fallbackAudioModelText) { model ->
+                    model.generateContent(prompt)
+                }
+                response.text.orEmpty().trim()
+            }
+        )
+        return Humanizer.clean(raw)
+    }
 
     // --- 5. Dictation Passage Generator & Handwritten Copy Spelling Checker (gemini-4-neon) ---
 

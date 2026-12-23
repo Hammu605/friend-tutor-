@@ -22,6 +22,7 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.MicNone
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.SpatialAudioOff
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.SpatialAudioOff
@@ -95,6 +97,7 @@ import com.example.ui.screens.LevelCheckScreen
 import com.example.ui.screens.LiveVoiceScreen
 import com.example.ui.screens.PhotoLearnScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SongsScreen
 import com.example.ui.screens.SpeakerVoicesScreen
 import com.example.ui.screens.TranscribeScreen
 import com.example.ui.screens.VocabScreen
@@ -158,6 +161,7 @@ private val RAIL_NAV_TABS = listOf(
     NavTab(AppDestination.PHOTO, Icons.Rounded.PhotoCamera, Icons.Outlined.PhotoCamera),
     NavTab(AppDestination.SPEAK, Icons.Rounded.Mic, Icons.Outlined.MicNone),
     NavTab(AppDestination.SPEAKERS, Icons.Rounded.SpatialAudioOff, Icons.Outlined.SpatialAudioOff),
+    NavTab(AppDestination.SONGS, Icons.Rounded.MusicNote, Icons.Outlined.MusicNote),
     NavTab(AppDestination.VOCAB, Icons.Rounded.Book, Icons.Outlined.Book)
 )
 
@@ -249,6 +253,7 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
     val savedSpeakerSamples by viewModel.savedSpeakerSamples.collectAsStateWithLifecycle()
     val playingSpeakerSampleId by viewModel.playingSpeakerSampleId.collectAsStateWithLifecycle()
     val wordLookupState by viewModel.wordLookupState.collectAsStateWithLifecycle()
+    val wordLookupContext by viewModel.wordLookupContext.collectAsStateWithLifecycle()
 
     val chatMessages by viewModel.chatMessages.collectAsStateWithLifecycle()
     val isChatSending by viewModel.isChatSending.collectAsStateWithLifecycle()
@@ -590,6 +595,23 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         onBackHome = goHome
                     )
 
+                    AppDestination.SONGS -> SongsScreen(
+                        preferredLanguage = localPrefs.preferredLanguage,
+                        onTranslateLine = { line -> viewModel.translateSongLine(line) },
+                        onAskAiAboutLyrics = { title, lyrics, q ->
+                            viewModel.askAboutSongLyrics(title, lyrics, q)
+                        },
+                        onSaveLyricLine = { lineText, translation ->
+                            viewModel.saveSentenceCard(
+                                sentence = lineText,
+                                translation = translation,
+                                source = "manual"
+                            )
+                        },
+                        onWordTap = { word, ctx -> viewModel.lookupWord(word, ctx) },
+                        onBackHome = goHome
+                    )
+
                     AppDestination.VOCAB -> VocabScreen(
                         vocabState = vocabState,
                         playingTtsKey = playingTtsKey,
@@ -733,6 +755,7 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
             playingTtsKey = playingTtsKey,
             loadingTtsKey = loadingTtsKey,
             preferredLanguage = localPrefs.preferredLanguage,
+            contextSentence = wordLookupContext,
             onSelectLanguage = { viewModel.refreshWordLookupForLanguage(it) },
             onPlayTts = { k, t -> viewModel.toggleSpeakText(k, t, expressive = false) },
             onSaveWord = { item ->
@@ -747,6 +770,13 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                     },
                     example = item.example,
                     source = "chat"
+                )
+            },
+            onSaveSentence = { sentence, translation ->
+                viewModel.saveSentenceCard(
+                    sentence = sentence,
+                    translation = translation,
+                    source = "manual"
                 )
             },
             onDismiss = { viewModel.dismissWordLookup() }

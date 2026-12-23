@@ -24,6 +24,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -50,9 +51,11 @@ fun WordDetailSheet(
     playingTtsKey: String?,
     loadingTtsKey: String?,
     preferredLanguage: String = "Punjabi",
+    contextSentence: String = "",
     onSelectLanguage: (String) -> Unit = {},
     onPlayTts: (String, String) -> Unit,
     onSaveWord: (WordLookupResult) -> Unit,
+    onSaveSentence: ((sentence: String, translation: String) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     var showLangMenu by remember { mutableStateOf(false) }
@@ -278,6 +281,24 @@ fun WordDetailSheet(
                         Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Save to Word Bank", style = MaterialTheme.typography.titleMedium)
+                    }
+
+                    if (contextSentence.isNotBlank() && onSaveSentence != null) {
+                        OutlinedButton(
+                            onClick = {
+                                onSaveSentence(contextSentence, item.translatedMeaning)
+                                onDismiss()
+                            },
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("lookup_save_line_button")
+                        ) {
+                            Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Save Full Line to Word Bank", maxLines = 1)
+                        }
                     }
                 }
             }

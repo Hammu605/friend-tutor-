@@ -278,6 +278,7 @@ class TutorViewModel(
     val fullChatTranslation: StateFlow<String?> = chatController.fullChatTranslation
     val isTranslatingFullChat: StateFlow<Boolean> = chatController.isTranslatingFullChat
     val wordLookupState: StateFlow<UiState<WordLookupResult>?> = chatController.wordLookupState
+    val wordLookupContext: StateFlow<String> = chatController.wordLookupContext
 
     val selectedDictationPassage: StateFlow<DictationPassage> = dictationController.selectedDictationPassage
     val dictationLineIndex: StateFlow<Int> = dictationController.dictationLineIndex
@@ -453,6 +454,18 @@ class TutorViewModel(
     fun toggleTranslateFullChat() = chatController.toggleTranslateFullChat()
     fun lookupWord(word: String, contextSentence: String) = chatController.lookupWord(word, contextSentence)
     fun dismissWordLookup() = chatController.dismissWordLookup()
+
+    suspend fun translateSongLine(lineText: String): String =
+        aiService.translateText(lineText, targetLanguage = settingsStore.preferences.value.preferredLanguage)
+
+    suspend fun askAboutSongLyrics(songTitle: String, lyrics: String, question: String): String =
+        aiService.askAboutSongLyrics(
+            songTitle = songTitle,
+            lyrics = lyrics,
+            question = question,
+            targetLanguage = settingsStore.preferences.value.preferredLanguage,
+            level = currentLevel()
+        )
     fun toggleChatMicAndAutoSend() = chatController.toggleChatMicAndAutoSend()
     fun cancelChatMicRecording() = chatController.cancelChatMicRecording()
 
