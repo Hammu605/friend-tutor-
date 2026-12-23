@@ -74,17 +74,25 @@ fun VocabScreen(
 
     var searchQuery by remember { mutableStateOf("") }
     var filterStatus by remember { mutableStateOf("all") }
+    var filterType by remember { mutableStateOf("all") } // all, words, sentences
     var showAddDialog by remember { mutableStateOf(false) }
 
     val allCards = (vocabState as? UiState.Success)?.data.orEmpty()
-    val filtered = remember(allCards, searchQuery, filterStatus) {
+    val filtered = remember(allCards, searchQuery, filterStatus, filterType) {
         allCards.filter { card ->
+            val isSentence = card.partOfSpeech.equals("Sentence", ignoreCase = true)
+            val matchesType = when (filterType) {
+                "words" -> !isSentence
+                "sentences" -> isSentence
+                else -> true
+            }
             val matchesStatus = filterStatus == "all" || card.status == filterStatus
             val q = searchQuery.trim().lowercase()
             val matchesQuery = q.isEmpty() ||
                 card.word.lowercase().contains(q) ||
-                card.definition.lowercase().contains(q)
-            matchesStatus && matchesQuery
+                card.definition.lowercase().contains(q) ||
+                card.example.lowercase().contains(q)
+            matchesType && matchesStatus && matchesQuery
         }
     }
 
@@ -131,7 +139,7 @@ fun VocabScreen(
                         Column {
                             Text(
                                 text = "Word Bank",
-                                style = MaterialTheme.typography.headlineLarge,
+                                style = MaterialTheme.typography.headlineMedium,
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                             Text(
@@ -185,9 +193,32 @@ fun VocabScreen(
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
+                        selected = filterType == "all",
+                        onClick = { filterType = "all" },
+                        label = { Text("All") },
+                        modifier = Modifier.testTag("vocab_type_all")
+                    )
+                    FilterChip(
+                        selected = filterType == "words",
+                        onClick = { filterType = "words" },
+                        label = { Text("Words") },
+                        modifier = Modifier.testTag("vocab_type_words")
+                    )
+                    FilterChip(
+                        selected = filterType == "sentences",
+                        onClick = { filterType = "sentences" },
+                        label = { Text("Sentences") },
+                        modifier = Modifier.testTag("vocab_type_sentences")
+                    )
+                }
+            }
+
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
                         selected = filterStatus == "all",
                         onClick = { filterStatus = "all" },
-                        label = { Text("All") },
+                        label = { Text("Any Status") },
                         modifier = Modifier.testTag("vocab_filter_all")
                     )
                     FilterChip(
@@ -294,13 +325,16 @@ fun VocabScreen(
                                     description = "Pronounce ${card.word}"
                                 )
                             }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = card.definition,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(end = 10.dp)
-                            )
+                            val isSentenceCard = card.partOfSpeech.equals("Sentence", ignoreCase = true)
+                            if (!(isSentenceCard && card.definition.trim() == card.word.trim())) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = card.definition,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(end = 10.dp)
+                                )
+                            }
                             if (card.example.isNotBlank()) {
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(

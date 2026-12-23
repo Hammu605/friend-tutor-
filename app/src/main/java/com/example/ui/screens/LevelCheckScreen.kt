@@ -245,7 +245,7 @@ fun LevelCheckScreen(
                         )
                         Text(
                             text = "CEFR $detectedLevel",
-                            style = MaterialTheme.typography.displayMedium,
+                            style = MaterialTheme.typography.headlineLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
                         )

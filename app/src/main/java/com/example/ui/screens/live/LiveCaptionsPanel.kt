@@ -1,9 +1,12 @@
 package com.example.ui.screens.live
 
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,6 +23,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.CircularProgressIndicator
@@ -40,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -48,6 +54,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.data.LiveTranscriptLine
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LiveCaptionsPanel(
     liveLines: List<LiveTranscriptLine>,
@@ -56,6 +63,8 @@ fun LiveCaptionsPanel(
     isReplying: Boolean = false,
     inlineError: String? = null,
     onTranslateLine: (LiveTranscriptLine) -> Unit,
+    onWordTap: (word: String, contextSentence: String) -> Unit = { _, _ -> },
+    onSaveLine: (LiveTranscriptLine) -> Unit = {},
     onToggleTranslateAll: () -> Unit,
     onSendLiveNote: (String) -> Unit,
     isCameraSharing: Boolean = false,
@@ -64,6 +73,7 @@ fun LiveCaptionsPanel(
 ) {
     val listState = rememberLazyListState()
     var noteInput by remember { mutableStateOf("") }
+    var savedLineIds by remember { mutableStateOf(setOf<String>()) }
     val submitNote = {
         val text = noteInput.trim()
         if (text.isNotEmpty()) {
@@ -223,24 +233,55 @@ fun LiveCaptionsPanel(
                                             color = Color.White.copy(alpha = 0.80f),
                                             fontWeight = FontWeight.Bold
                                         )
-                                        IconButton(
-                                            onClick = { onTranslateLine(line) },
-                                            modifier = Modifier.testTag("live_translate_line_${line.id}")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Translate,
-                                                contentDescription = "Translate this line to Punjabi",
-                                                tint = MaterialTheme.colorScheme.tertiaryContainer,
-                                                modifier = Modifier.size(16.dp)
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            val isSaved = line.id in savedLineIds
+                                            IconButton(
+                                                onClick = {
+                                                    savedLineIds = savedLineIds + line.id
+                                                    onSaveLine(line)
+                                                },
+                                                modifier = Modifier.testTag("live_save_line_${line.id}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                                    contentDescription = if (isSaved) "Sentence saved" else "Save sentence to Word Bank",
+                                                    tint = if (isSaved) MaterialTheme.colorScheme.tertiaryContainer else Color.White.copy(alpha = 0.85f),
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { onTranslateLine(line) },
+                                                modifier = Modifier.testTag("live_translate_line_${line.id}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Translate,
+                                                    contentDescription = "Translate this line",
+                                                    tint = MaterialTheme.colorScheme.tertiaryContainer,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    val tokens = remember(line.text) {
+                                        line.text.split(Regex("\\s+")).filter { it.isNotBlank() }
+                                    }
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        modifier = Modifier.padding(end = 8.dp)
+                                    ) {
+                                        tokens.forEach { token ->
+                                            Text(
+                                                text = token,
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                color = Color.White,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .clickable { onWordTap(token, line.text) }
+                                                    .padding(horizontal = 1.dp, vertical = 1.dp)
                                             )
                                         }
                                     }
-                                    Text(
-                                        text = line.text,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = Color.White,
-                                        modifier = Modifier.padding(end = 8.dp)
-                                    )
                                     if (!line.punjabiTranslation.isNullOrBlank()) {
                                         Spacer(modifier = Modifier.height(6.dp))
                                         Text(

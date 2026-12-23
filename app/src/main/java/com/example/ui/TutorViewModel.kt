@@ -344,6 +344,11 @@ class TutorViewModel(
         liveCallController.onStyleModeChanged()
     }
 
+    fun setTranslationLanguage(language: String) {
+        settingsStore.setTranslationLanguage(language)
+        emitEvent("Translation language set to $language")
+    }
+
     fun clearFriendMemory() {
         friendMemoryStore?.clear()
         emitEvent("Friend memory cleared")
@@ -385,6 +390,14 @@ class TutorViewModel(
             repository.saveVocabCard(word, phonetic, partOfSpeech, definition, example, source)
                 .onSuccess { emitEvent("Saved \"$word\" to your word bank") }
                 .onFailure { emitEvent(it.message ?: "Could not save word") }
+        }
+    }
+
+    fun saveSentenceCard(sentence: String, translation: String = "", source: String = "chat") {
+        viewModelScope.launch {
+            repository.saveSentenceCard(sentence, translation, source)
+                .onSuccess { emitEvent("Saved sentence to Word Bank") }
+                .onFailure { emitEvent(it.message ?: "Could not save sentence") }
         }
     }
 

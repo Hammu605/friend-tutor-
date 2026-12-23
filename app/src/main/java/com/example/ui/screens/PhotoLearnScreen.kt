@@ -113,7 +113,7 @@ fun PhotoLearnScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Photo Tutor",
-                            style = MaterialTheme.typography.headlineLarge,
+                            style = MaterialTheme.typography.headlineMedium,
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(

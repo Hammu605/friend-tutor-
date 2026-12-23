@@ -184,7 +184,7 @@ class ChatController(
         scope.launch {
             _translatingChatId.value = msg.id
             try {
-                val punjabi = aiService.translateToPunjabi(msg.text)
+                val punjabi = aiService.translateToPunjabi(msg.text, targetLanguage = prefsProvider().translationLanguage)
                 _chatMessages.value = _chatMessages.value.map {
                     if (it.id == msg.id) it.copy(punjabiTranslation = punjabi) else it
                 }
@@ -210,7 +210,7 @@ class ChatController(
         scope.launch {
             _isTranslatingFullChat.value = true
             try {
-                _fullChatTranslation.value = aiService.translateToPunjabi(conversation)
+                _fullChatTranslation.value = aiService.translateToPunjabi(conversation, targetLanguage = prefsProvider().translationLanguage)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

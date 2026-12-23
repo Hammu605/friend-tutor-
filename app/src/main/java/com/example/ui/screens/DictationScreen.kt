@@ -106,7 +106,7 @@ fun DictationScreen(
                 Column {
                     Text(
                         text = "Dictation & Spelling",
-                        style = MaterialTheme.typography.headlineLarge,
+                        style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(

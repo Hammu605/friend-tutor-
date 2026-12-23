@@ -629,11 +629,17 @@ class GeminiTutorService(
 
     // --- 4. Punjabi Translation & Instant Word Dictionary ---
 
-    suspend fun translateToPunjabi(text: String): String {
+    suspend fun translateToPunjabi(text: String, targetLanguage: String = "Punjabi"): String {
         val clean = text.trim().take(3500)
         if (clean.isEmpty()) return ""
-        val prompt = "Translate the following English text into natural, easy-to-read Punjabi (Gurmukhi script). " +
-            "Return ONLY the Punjabi translation, preserving line breaks if present.\n\n$clean"
+        val scriptHint = when (targetLanguage) {
+            "Punjabi" -> "Punjabi (Gurmukhi script)"
+            "Hindi" -> "Hindi (Devanagari script)"
+            "Urdu" -> "Urdu (Nastaliq/Arabic script)"
+            else -> targetLanguage
+        }
+        val prompt = "Translate the following English text into natural, easy-to-read $scriptHint. " +
+            "Return ONLY the $targetLanguage translation, preserving line breaks if present.\n\n$clean"
         return executeWithApiPool(
             promptText = prompt,
             expectJson = false,

@@ -20,6 +20,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.CircularProgressIndicator
@@ -29,7 +31,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,9 +57,11 @@ fun ChatMessageBubble(
     onPlayTts: () -> Unit,
     onTranslate: () -> Unit,
     onWordTap: (String) -> Unit,
+    onSaveSentence: () -> Unit = {},
     showSpeakerButtons: Boolean = true,
     showTranslateButtons: Boolean = true
 ) {
+    var savedLocally by remember(message.id) { mutableStateOf(false) }
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (message.fromUser) Alignment.End else Alignment.Start
@@ -149,61 +156,84 @@ fun ChatMessageBubble(
                             }
                         }
 
-                        // Optional Speaker + Translate row controlled from Settings
-                        if (showSpeakerButtons || showTranslateButtons) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.Start,
-                                verticalAlignment = Alignment.CenterVertically
+                        // Action row: Listen + Translate (optional from Settings) + Save Bookmark
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Start,
+                            itemVerticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (showSpeakerButtons) {
+                                TextButton(
+                                    onClick = onPlayTts,
+                                    modifier = Modifier.testTag("chat_tts_${message.id}")
+                                ) {
+                                    when {
+                                        isLoadingTts -> CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                        isPlaying -> Icon(
+                                            imageVector = Icons.Rounded.Stop,
+                                            contentDescription = "Stop reading aloud",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        else -> Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                                            contentDescription = "Listen to message",
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = if (isPlaying) "Stop" else "Listen",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                            if (showTranslateButtons) {
+                                TextButton(
+                                    onClick = onTranslate,
+                                    enabled = !isTranslating,
+                                    modifier = Modifier.testTag("chat_translate_${message.id}")
+                                ) {
+                                    if (isTranslating) {
+                                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Translate,
+                                            contentDescription = "Translate message",
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = if (message.punjabiTranslation != null) "Hide" else "ਪੰਜਾਬੀ",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                            TextButton(
+                                onClick = {
+                                    savedLocally = true
+                                    onSaveSentence()
+                                },
+                                modifier = Modifier.testTag("chat_save_${message.id}")
                             ) {
-                                if (showSpeakerButtons) {
-                                    TextButton(
-                                        onClick = onPlayTts,
-                                        modifier = Modifier.testTag("chat_tts_${message.id}")
-                                    ) {
-                                        when {
-                                            isLoadingTts -> CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                                            isPlaying -> Icon(
-                                                imageVector = Icons.Rounded.Stop,
-                                                contentDescription = "Stop reading aloud",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            else -> Icon(
-                                                imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
-                                                contentDescription = "Listen to message",
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = if (isPlaying) "Stop" else "Listen",
-                                            style = MaterialTheme.typography.labelMedium
-                                        )
-                                    }
-                                }
-                                if (showTranslateButtons) {
-                                    TextButton(
-                                        onClick = onTranslate,
-                                        enabled = !isTranslating,
-                                        modifier = Modifier.testTag("chat_translate_${message.id}")
-                                    ) {
-                                        if (isTranslating) {
-                                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                                        } else {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Translate,
-                                                contentDescription = "Translate to Punjabi",
-                                                modifier = Modifier.size(15.dp)
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = if (message.punjabiTranslation != null) "Hide" else "ਪੰਜਾਬੀ",
-                                            style = MaterialTheme.typography.labelMedium
-                                        )
-                                    }
-                                }
+                                Icon(
+                                    imageVector = if (savedLocally) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                    contentDescription = if (savedLocally) "Sentence saved" else "Save sentence to Word Bank",
+                                    tint = if (savedLocally) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = if (savedLocally) "Saved" else "Save",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                         }
                     }

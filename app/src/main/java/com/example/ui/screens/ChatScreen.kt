@@ -32,7 +32,6 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.SentimentSatisfiedAlt
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -100,6 +99,7 @@ fun ChatScreen(
     onTranslateMessage: (ChatMessage) -> Unit,
     onToggleTranslateAll: () -> Unit,
     onWordTap: (word: String, contextSentence: String) -> Unit,
+    onSaveSentence: (ChatMessage) -> Unit = {},
     onToggleMicAndAutoSend: () -> Unit,
     onCancelMic: () -> Unit,
     onPlayTts: (String, String) -> Unit,
@@ -171,8 +171,7 @@ fun ChatScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "English Tutor",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.headlineMedium,
                             maxLines = 1,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -191,16 +190,6 @@ fun ChatScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                    }
-                    IconButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier.testTag("chat_open_settings_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Settings,
-                            contentDescription = "Open Settings and AI API Keys",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
 
@@ -392,6 +381,7 @@ fun ChatScreen(
                     },
                     onTranslate = { onTranslateMessage(msg) },
                     onWordTap = { word -> onWordTap(word, msg.text) },
+                    onSaveSentence = { onSaveSentence(msg) },
                     showSpeakerButtons = showSpeakerButtons,
                     showTranslateButtons = showTranslateButtons
                 )

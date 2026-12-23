@@ -911,7 +911,7 @@ class LiveCallController(
         }
         scope.launch {
             try {
-                val punjabi = aiService.translateToPunjabi(line.text)
+                val punjabi = aiService.translateToPunjabi(line.text, targetLanguage = prefsProvider().translationLanguage)
                 _liveLines.update { list -> list.map { if (it.id == line.id) it.copy(punjabiTranslation = punjabi) else it } }
             } catch (e: CancellationException) {
                 throw e
@@ -932,7 +932,7 @@ class LiveCallController(
         scope.launch {
             _isTranslatingLive.value = true
             try {
-                _liveFullPunjabi.value = aiService.translateToPunjabi(text)
+                _liveFullPunjabi.value = aiService.translateToPunjabi(text, targetLanguage = prefsProvider().translationLanguage)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -453,6 +453,14 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         onRefreshAudioDevices = { viewModel.refreshAudioDevices() },
                         onSendLiveNote = { viewModel.sendLiveTextNote(it) },
                         onTranslateLine = { viewModel.translateLiveLine(it) },
+                        onWordTap = { word, ctx -> viewModel.lookupWord(word, ctx) },
+                        onSaveLine = { line ->
+                            viewModel.saveSentenceCard(
+                                sentence = line.text,
+                                translation = line.punjabiTranslation.orEmpty(),
+                                source = "voice"
+                            )
+                        },
                         onToggleTranslateAll = { viewModel.toggleTranslateLiveFullChat() },
                         onStartCall = { viewModel.startLiveVoiceCall() },
                         onEndCall = {
@@ -483,6 +491,13 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         onTranslateMessage = { viewModel.translateChatMessage(it) },
                         onToggleTranslateAll = { viewModel.toggleTranslateFullChat() },
                         onWordTap = { word, ctx -> viewModel.lookupWord(word, ctx) },
+                        onSaveSentence = { msg ->
+                            viewModel.saveSentenceCard(
+                                sentence = msg.text,
+                                translation = msg.punjabiTranslation.orEmpty(),
+                                source = "chat"
+                            )
+                        },
                         onToggleMicAndAutoSend = { viewModel.toggleChatMicAndAutoSend() },
                         onCancelMic = { viewModel.cancelChatMicRecording() },
                         onPlayTts = { k, t -> viewModel.toggleSpeakText(k, t, expressive = false) },
@@ -610,12 +625,16 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         onToggleUseFishAudio = { viewModel.setUseFishAudioGlobal(it) },
                         onSelectTtsSpeed = { viewModel.setTtsSpeed(it) },
                         onSelectAudioRoute = { viewModel.setAudioRouteMode(it) },
+                        onSelectStyleMode = { viewModel.setTutorStyleMode(it) },
+                        onSelectTranslationLanguage = { viewModel.setTranslationLanguage(it) },
                         onOpenAiKeys = { navigateTo(AppDestination.AI_KEYS) },
                         onOpenVoiceAudio = { navigateTo(AppDestination.VOICE_AUDIO) },
                         onOpenLevelCheck = { navigateTo(AppDestination.LEVEL_CHECK) },
                         onOpenCallHistory = { navigateTo(AppDestination.CALL_HISTORY) },
                         onOpenSpeakerVoices = { navigateTo(AppDestination.SPEAKERS) },
                         friendMemoryCount = friendMemorySnapshot.totalCount,
+                        friendMemoryFactsCount = friendMemorySnapshot.facts.size,
+                        friendMemoryQuestionsCount = friendMemorySnapshot.recentQuestions.size,
                         onClearFriendMemory = { viewModel.clearFriendMemory() },
                         onSignOut = {
                                 viewModel.stopSpeech()

@@ -278,6 +278,33 @@ class TutorRepository(
         }
     }
 
+    suspend fun saveSentenceCard(
+        sentence: String,
+        translation: String = "",
+        source: String = "chat"
+    ): Result<Unit> {
+        val fullSentence = sentence.trim().take(500)
+        if (fullSentence.isBlank()) {
+            return Result.failure(IllegalArgumentException("Sentence cannot be empty."))
+        }
+        val shortTitle = if (fullSentence.length <= 80) {
+            fullSentence
+        } else {
+            fullSentence.take(77).trimEnd() + "..."
+        }
+        val cleanTranslation = translation.trim().take(500)
+        val definition = if (cleanTranslation.isNotEmpty()) cleanTranslation else fullSentence
+        val example = if (cleanTranslation.isNotEmpty()) fullSentence else ""
+        return saveVocabCard(
+            word = shortTitle,
+            phonetic = "",
+            partOfSpeech = "Sentence",
+            definition = definition,
+            example = example,
+            source = source
+        )
+    }
+
     suspend fun seedStarterVocabPack(onlyIfEmpty: Boolean = true): Result<Int> {
         var docPath = "users/unauthenticated/vocab"
         return try {
