@@ -32,6 +32,8 @@ import com.example.data.DictationCheckResult
 import com.example.data.DictationMode
 import com.example.data.DictationPassage
 import com.example.data.ExternalAiClient
+import com.example.data.FriendMemorySnapshot
+import com.example.data.FriendMemoryStore
 import com.example.data.GeminiTutorService
 import com.example.data.LiveTranscriptLine
 import com.example.data.LocalTutorPreferences
@@ -41,6 +43,7 @@ import com.example.data.SavedCallRecord
 import com.example.data.SpeakingPrompt
 import com.example.data.TutorRepository
 import com.example.data.TutorScenario
+import com.example.data.TutorStyleMode
 import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.data.UserSettingsStore
@@ -98,6 +101,7 @@ class TutorViewModel(
     private val deviceTtsFallback: DeviceTtsFallback,
     private val callHistoryStore: CallHistoryStore,
     private val apiPoolStore: AiApiPoolStore,
+    private val friendMemoryStore: FriendMemoryStore? = null,
     private val externalAiClient: ExternalAiClient = ExternalAiClient(),
     private val fishAudioClient: FishAudioClient = FishAudioClient(),
 ) : ViewModel() {
@@ -174,7 +178,8 @@ class TutorViewModel(
         speechController = speechController,
         prefsProvider = { settingsStore.preferences.value },
         levelProvider = ::currentLevel,
-        emitEvent = ::emitEvent
+        emitEvent = ::emitEvent,
+        friendMemoryStore = friendMemoryStore
     )
 
     private val liveCallController = LiveCallController(
@@ -190,7 +195,8 @@ class TutorViewModel(
         prefsProvider = { settingsStore.preferences.value },
         levelProvider = ::currentLevel,
         voiceProvider = ::currentVoice,
-        emitEvent = ::emitEvent
+        emitEvent = ::emitEvent,
+        friendMemoryStore = friendMemoryStore
     )
 
     private val dictationController = DictationController(
@@ -227,6 +233,8 @@ class TutorViewModel(
 
     val localPrefs: StateFlow<LocalTutorPreferences> = settingsApiController.localPrefs
     val aiPoolSnapshot: StateFlow<AiPoolSnapshot> = settingsApiController.aiPoolSnapshot
+    val friendMemorySnapshot: StateFlow<FriendMemorySnapshot> =
+        friendMemoryStore?.snapshot ?: kotlinx.coroutines.flow.MutableStateFlow(FriendMemorySnapshot())
     val testingAiKeyId: StateFlow<String?> = settingsApiController.testingAiKeyId
     val aiKeyStatusMessage: StateFlow<String?> = settingsApiController.aiKeyStatusMessage
     val loadedAiModels: StateFlow<List<String>> = settingsApiController.loadedAiModels
@@ -329,6 +337,17 @@ class TutorViewModel(
     }
 
     fun setShowChatTranslateButtons(show: Boolean) = settingsStore.setShowChatTranslateButtons(show)
+
+    fun setTutorStyleMode(mode: TutorStyleMode) {
+        if (localPrefs.value.tutorStyleMode == mode) return
+        settingsStore.setTutorStyleMode(mode)
+        liveCallController.onStyleModeChanged()
+    }
+
+    fun clearFriendMemory() {
+        friendMemoryStore?.clear()
+        emitEvent("Friend memory cleared")
+    }
 
     fun setTtsSpeed(speed: Float) {
         val safe = speed.coerceIn(0.6f, 1.75f)

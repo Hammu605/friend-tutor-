@@ -30,6 +30,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.SentimentSatisfiedAlt
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.CircularProgressIndicator
@@ -60,6 +62,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.data.ChatMessage
+import com.example.data.TutorStyleMode
 import com.example.ui.screens.chat.ChatComposerBar
 import com.example.ui.screens.chat.ChatMessageBubble
 
@@ -83,6 +86,8 @@ fun ChatScreen(
     isMicRecording: Boolean,
     isTranscribing: Boolean,
     autoReadEnabled: Boolean,
+    styleMode: TutorStyleMode = TutorStyleMode.FRIEND,
+    onSelectStyleMode: (TutorStyleMode) -> Unit = {},
     showSpeakerButtons: Boolean = true,
     showTranslateButtons: Boolean = true,
     playingTtsKey: String?,
@@ -203,8 +208,53 @@ fun ChatScreen(
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    items(TutorStyleMode.entries, key = { "chat_mode_${it.name}" }) { mode ->
+                        val selected = styleMode == mode
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSelectStyleMode(mode) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (mode == TutorStyleMode.FRIEND) {
+                                        Icons.Rounded.SentimentSatisfiedAlt
+                                    } else {
+                                        Icons.Rounded.School
+                                    },
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = mode.label,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = if (mode == TutorStyleMode.FRIEND) {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.tertiaryContainer
+                                },
+                                selectedLabelColor = if (mode == TutorStyleMode.FRIEND) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                },
+                                selectedLeadingIconColor = if (mode == TutorStyleMode.FRIEND) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                }
+                            ),
+                            modifier = Modifier.testTag("chat_style_${mode.name.lowercase()}")
+                        )
+                    }
                     item {
                         FilterChip(
                             selected = autoReadEnabled,

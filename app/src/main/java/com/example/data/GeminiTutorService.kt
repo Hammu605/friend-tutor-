@@ -68,7 +68,8 @@ data class GeneratedSpeechAudio(
  */
 class GeminiTutorService(
     private val apiPoolStore: AiApiPoolStore? = null,
-    private val externalAiClient: ExternalAiClient = ExternalAiClient()
+    private val externalAiClient: ExternalAiClient = ExternalAiClient(),
+    private val friendMemoryStore: FriendMemoryStore? = null
 ) {
 
     private fun isQuotaMessage(e: Exception): Boolean {
@@ -210,12 +211,11 @@ class GeminiTutorService(
             },
             systemInstruction = content {
                 text(
-                    "You are LinguaSpark, a warm, intelligent English tutor that feels like chatting with a real friend. " +
+                    "You are LinguaSpark, a natural, human-like English conversation partner and tutor. " +
                         "Respond strictly matching the requested JSON schema. " +
                         "Automatically detect whatever topic or roleplay the learner brings up (job interview, coffee shop, travel, daily life, grammar check, etc.) and smoothly adapt right away—never ask them to change modes. " +
-                        "Keep replies natural, concise (1 to 3 sentences), and tailored to the learner's CEFR level. " +
-                        "Gently point out genuine grammar or phrasing mistakes in correction, and suggest a naturalUpgrade when helpful. " +
-                        "End with a friendly, natural follow-up question."
+                        "Follow the MODE instruction (FRIEND or TEACHING) in the learner message for tone, gentle corrections, and whether to ask a follow-up question this turn. " +
+                        "Keep replies concise (1 to 3 sentences), tailored to the learner's CEFR level, with zero markdown (no **) and no cliché AI openers or questions."
                 )
             }
         )
@@ -233,11 +233,22 @@ class GeminiTutorService(
         userMessage: String,
         scenario: TutorScenario,
         level: String,
+        conciseVoiceReply: Boolean = false,
+        styleMode: TutorStyleMode = TutorStyleMode.FRIEND,
         onPartialUpdate: (String) -> Unit = {}
     ): TutorChatReply {
+        val askFollowUp = Humanizer.shouldAskFollowUpThisTurn()
+        val styleGuide = Humanizer.styleInstruction(styleMode, askFollowUp)
+        val memoryContext = friendMemoryStore?.buildPromptContext().orEmpty()
+        val voiceHint = if (conciseVoiceReply) {
+            "\nKeep \"reply\" strictly to 1-2 very short spoken sentences (under 30 words) so live voice playback is fast."
+        } else ""
         val contextualPrompt =
             "Learner CEFR level: $level. Auto-detect any topic shift (interview, travel, cafe, grammar, etc.) seamlessly.\n" +
-                "Learner says: $userMessage"
+                styleGuide +
+                memoryContext +
+                voiceHint +
+                "\nLearner says: $userMessage"
 
         val historyPairs = history.mapNotNull { item ->
             val role = item.role?.lowercase()?.takeIf { it.isNotBlank() } ?: "user"
@@ -250,9 +261,9 @@ class GeminiTutorService(
 
         val jsonString = executeWithApiPool(
             promptText = contextualPrompt +
-                "\nReturn strictly valid JSON with keys: \"reply\" (string, 1-3 warm sentences with follow-up question), " +
+                "\nReturn strictly valid JSON with keys: \"reply\" (string, 1-3 short natural sentences), " +
                 "\"correction\" (string or empty), \"naturalUpgrade\" (string or empty).",
-            systemInstruction = "You are LinguaSpark, a warm, intelligent English tutor.",
+            systemInstruction = "You are LinguaSpark, a natural human-like English partner. $styleGuide$memoryContext",
             expectJson = true,
             history = historyPairs,
             builtInCall = {
@@ -276,12 +287,13 @@ class GeminiTutorService(
         }
 
         val json = JSONObject(extractJsonObject(jsonString))
-        val reply = json.optString("reply").trim()
+        val rawReply = json.optString("reply").trim()
+        val reply = Humanizer.clean(rawReply, styleMode)
         if (reply.isEmpty()) {
             throw IllegalStateException("Tutor response did not contain a reply.")
         }
-        val correction = json.optString("correction").trim().takeIf { it.isNotEmpty() }
-        val upgrade = json.optString("naturalUpgrade").trim().takeIf { it.isNotEmpty() }
+        val correction = json.optString("correction").replace("**", "").trim().takeIf { it.isNotEmpty() }
+        val upgrade = json.optString("naturalUpgrade").replace("**", "").trim().takeIf { it.isNotEmpty() }
         return TutorChatReply(reply = reply, correction = correction, naturalUpgrade = upgrade)
     }
 
@@ -531,7 +543,7 @@ class GeminiTutorService(
     private val fastLiveTurnSchema = Schema.obj(
         properties = mapOf(
             "userText" to Schema.string(description = "Exact spoken English words heard in the audio clip, or empty string if only silence/noise."),
-            "reply" to Schema.string(description = "Warm natural spoken English tutor reply in 1-2 short sentences with a friendly follow-up question, or empty string if userText is empty.")
+            "reply" to Schema.string(description = "Natural spoken English reply in 1-2 short sentences matching the requested mode, or empty string if userText is empty.")
         )
     )
 
@@ -564,11 +576,19 @@ class GeminiTutorService(
         cameraJpegBytes: ByteArray?,
         recentHistory: String?,
         scenario: TutorScenario,
-        level: String
+        level: String,
+        styleMode: TutorStyleMode = TutorStyleMode.FRIEND
     ): Pair<String, String> {
+        val askFollowUp = Humanizer.shouldAskFollowUpThisTurn()
+        val styleGuide = Humanizer.styleInstruction(styleMode, askFollowUp)
+        val memoryContext = friendMemoryStore?.buildPromptContext().orEmpty()
         val instruction = buildString {
-            append("You are LinguaSpark, a warm human-like English voice tutor in a live phone call.\n")
+            append("You are LinguaSpark in a live phone call.\n")
             append("Scenario: ${scenario.title} — ${scenario.promptContext}. Learner CEFR level: $level.\n")
+            append("$styleGuide\n")
+            if (memoryContext.isNotBlank()) {
+                append(memoryContext)
+            }
             if (!recentHistory.isNullOrBlank()) {
                 append("Recent conversation:\n$recentHistory\n")
             }
@@ -577,7 +597,7 @@ class GeminiTutorService(
             }
             append(
                 "Listen to the learner's audio clip. Return strictly JSON with keys \"userText\" (exact words heard, or empty string if silence/background noise) " +
-                    "and \"reply\" (natural 1-2 short spoken sentences continuing the chat, or empty string if silence)."
+                    "and \"reply\" (natural 1-2 very short spoken sentences under 30 words continuing the chat, or empty string if silence)."
             )
         }
         val prompt = content {
@@ -589,6 +609,7 @@ class GeminiTutorService(
         }
         val jsonString = executeWithApiPool(
             promptText = instruction,
+            systemInstruction = styleGuide + memoryContext,
             expectJson = true,
             audioBytes = audioBytes,
             audioMimeType = audioMimeType,
@@ -601,7 +622,9 @@ class GeminiTutorService(
         )
         if (jsonString.isBlank()) return "" to ""
         val json = JSONObject(extractJsonObject(jsonString))
-        return json.optString("userText").trim() to json.optString("reply").trim()
+        val userText = json.optString("userText").trim()
+        val replyText = if (userText.isBlank()) "" else Humanizer.clean(json.optString("reply"), styleMode)
+        return userText to replyText
     }
 
     // --- 4. Punjabi Translation & Instant Word Dictionary ---
@@ -960,9 +983,12 @@ class GeminiTutorService(
         voiceName: String,
         scenario: TutorScenario,
         level: String,
-        priorContext: String? = null
+        priorContext: String? = null,
+        styleMode: TutorStyleMode = TutorStyleMode.FRIEND
     ): LiveSession {
         val safeVoice = if (AVAILABLE_VOICES.any { it.name == voiceName }) voiceName else "Kore"
+        val styleGuide = Humanizer.styleInstruction(styleMode)
+        val memoryContext = friendMemoryStore?.buildPromptContext().orEmpty()
         val contextSection = if (!priorContext.isNullOrBlank()) {
             "\nContinue seamlessly from this ongoing conversation without starting over or re-greeting:\n$priorContext\n"
         } else {
@@ -978,17 +1004,105 @@ class GeminiTutorService(
             },
             systemInstruction = content {
                 text(
-                    "You are LinguaSpark, a warm, real-time English voice tutor talking like a friendly human. " +
+                    "You are LinguaSpark in a real-time English voice call. " +
                         "Scenario: ${scenario.title} — ${scenario.promptContext}. " +
                         "If the learner switches topics naturally, follow their topic right away. " +
-                        "Vary your greetings and questions every time—never repeat the exact same opening line. " +
+                        "Vary your greetings and openings every time—never use robotic or repeated lines. " +
                         "Learner CEFR level: $level. " +
-                        "Speak clearly at a natural learner-friendly pace in short conversational turns (1 to 3 sentences). " +
-                        "Gently model better phrasing if the learner makes an error, then ask an encouraging follow-up question." +
+                        "Speak clearly at a natural learner-friendly pace in short conversational turns (1 to 2 sentences). " +
+                        styleGuide +
+                        memoryContext +
                         contextSection
                 )
             }
         )
         return liveModel.connect()
+    }
+
+    // --- 8. Lightweight Friend Memory Extractor (facts + recent questions) ---
+
+    private val friendMemorySchema = Schema.obj(
+        properties = mapOf(
+            "facts" to Schema.array(
+                items = Schema.string(),
+                description = "Up to 8 short, concrete personal facts about the user (topics, work, interests, recent events, goals)."
+            ),
+            "recentQuestions" to Schema.array(
+                items = Schema.string(),
+                description = "Up to 5 most recent questions the tutor asked in the conversation."
+            )
+        )
+    )
+
+    private fun buildFriendMemoryModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = friendMemorySchema
+                maxOutputTokens = 512
+                thinkingConfig = thinkingConfig { thinkingLevel = level }
+            }
+        )
+
+    private val primaryMemoryModel by lazy {
+        buildFriendMemoryModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL)
+    }
+
+    private val fallbackMemoryModel by lazy {
+        buildFriendMemoryModel("gemini-4-hydrogen", ThinkingLevel.LOW)
+    }
+
+    /**
+     * Extracts up to 8 short facts about the user and up to 5 recent AI questions from a transcript.
+     */
+    suspend fun extractFriendMemory(
+        transcript: String,
+        existingFacts: List<String>
+    ): Pair<List<String>, List<String>> {
+        val cleanTranscript = transcript.trim().take(3200)
+        if (cleanTranscript.length < 20) return emptyList<String>() to emptyList()
+        val existingBlock = if (existingFacts.isNotEmpty()) {
+            "Existing remembered facts (keep relevant ones and add new ones, max 8 total):\n" +
+                existingFacts.joinToString("\n") { "- $it" } + "\n\n"
+        } else {
+            ""
+        }
+        val prompt =
+            existingBlock +
+                "Conversation transcript:\n$cleanTranscript\n\n" +
+                "Extract strictly JSON with keys \"facts\" (up to 8 very short concrete facts about the user: work, study, interests, recent events, topics) " +
+                "and \"recentQuestions\" (up to 5 last questions the Tutor asked). Omit sensitive secrets/passwords."
+        val jsonString = executeWithApiPool(
+            promptText = prompt,
+            expectJson = true,
+            builtInCall = {
+                val response = runWithFallback(primaryMemoryModel, fallbackMemoryModel) { model ->
+                    model.generateContent(prompt)
+                }
+                response.text.orEmpty().trim()
+            }
+        )
+        if (jsonString.isBlank()) return emptyList<String>() to emptyList()
+        val json = JSONObject(extractJsonObject(jsonString))
+        val facts = buildList {
+            val arr = json.optJSONArray("facts")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val f = arr.optString(i).trim()
+                    if (f.isNotEmpty()) add(f)
+                }
+            }
+        }.takeLast(MAX_MEMORY_FACTS)
+        val questions = buildList {
+            val arr = json.optJSONArray("recentQuestions")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val q = arr.optString(i).trim()
+                    if (q.isNotEmpty()) add(q)
+                }
+            }
+        }.takeLast(MAX_RECENT_QUESTIONS)
+        return facts to questions
     }
 }

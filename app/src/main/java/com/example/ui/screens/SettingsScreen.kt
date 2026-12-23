@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Assessment
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.RecordVoiceOver
@@ -79,6 +80,8 @@ fun SettingsScreen(
     onOpenLevelCheck: () -> Unit,
     onOpenCallHistory: () -> Unit,
     onOpenSpeakerVoices: () -> Unit,
+    friendMemoryCount: Int = 0,
+    onClearFriendMemory: () -> Unit = {},
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -404,6 +407,26 @@ fun SettingsScreen(
                 Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Manage Saved Speaker Voices")
+            }
+
+            OutlinedButton(
+                onClick = onClearFriendMemory,
+                shape = RoundedCornerShape(50),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("settings_clear_friend_memory_button")
+            ) {
+                Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (friendMemoryCount > 0) {
+                        "Clear Friend Memory ($friendMemoryCount saved)"
+                    } else {
+                        "Clear Friend Memory"
+                    },
+                    maxLines = 1
+                )
             }
 
             OutlinedButton(

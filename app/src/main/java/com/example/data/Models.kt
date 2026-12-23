@@ -186,6 +186,11 @@ data class SpeakingPrompt(
     val promptText: String,
 )
 
+enum class TutorStyleMode(val label: String) {
+    FRIEND("Friend"),
+    TEACHING("Teaching")
+}
+
 enum class AppDestination(val label: String) {
     HOME("Home"),
     VOICE("Live"),

@@ -18,6 +18,7 @@ data class LocalTutorPreferences(
     val starterWordsSeeded: Boolean = false,
     val showChatSpeakerButtons: Boolean = true,
     val showChatTranslateButtons: Boolean = true,
+    val tutorStyleMode: TutorStyleMode = TutorStyleMode.FRIEND,
 )
 
 /**
@@ -46,6 +47,8 @@ class UserSettingsStore(context: Context) {
             voiceTitle = prefs.getString("fish_voice_title", "").orEmpty(),
             gender = prefs.getString("fish_gender", "Female").orEmpty().ifBlank { "Female" }
         )
+        val styleRaw = prefs.getString("tutor_style_mode", TutorStyleMode.FRIEND.name)
+        val styleMode = TutorStyleMode.entries.firstOrNull { it.name == styleRaw } ?: TutorStyleMode.FRIEND
         return LocalTutorPreferences(
             autoReadTutorReplies = prefs.getBoolean("auto_read_tutor", false),
             ttsSpeed = prefs.getFloat("tts_speed", 1.0f).coerceIn(0.6f, 1.75f),
@@ -56,7 +59,8 @@ class UserSettingsStore(context: Context) {
             fishAudio = fishConfig,
             starterWordsSeeded = prefs.getBoolean("starter_words_seeded", false),
             showChatSpeakerButtons = prefs.getBoolean("show_chat_speaker_buttons", true),
-            showChatTranslateButtons = prefs.getBoolean("show_chat_translate_buttons", true)
+            showChatTranslateButtons = prefs.getBoolean("show_chat_translate_buttons", true),
+            tutorStyleMode = styleMode
         )
     }
 
@@ -130,5 +134,10 @@ class UserSettingsStore(context: Context) {
     fun setShowChatTranslateButtons(show: Boolean) {
         prefs.edit().putBoolean("show_chat_translate_buttons", show).apply()
         _prefsFlow.value = _prefsFlow.value.copy(showChatTranslateButtons = show)
+    }
+
+    fun setTutorStyleMode(mode: TutorStyleMode) {
+        prefs.edit().putString("tutor_style_mode", mode.name).apply()
+        _prefsFlow.value = _prefsFlow.value.copy(tutorStyleMode = mode)
     }
 }

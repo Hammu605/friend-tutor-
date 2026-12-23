@@ -18,6 +18,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.SentimentSatisfiedAlt
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -35,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.DEFAULT_SCENARIOS
 import com.example.data.TutorScenario
+import com.example.data.TutorStyleMode
 import com.example.ui.LiveConnectionState
 
 /**
@@ -48,6 +51,8 @@ fun LiveCallHeader(
     liveActivityStatus: String,
     elapsedSeconds: Int,
     selectedScenario: TutorScenario,
+    styleMode: TutorStyleMode = TutorStyleMode.FRIEND,
+    onSelectStyleMode: (TutorStyleMode) -> Unit = {},
     onOpenCallHistory: () -> Unit,
     onBack: () -> Unit,
     onSelectScenario: (TutorScenario) -> Unit
@@ -130,8 +135,51 @@ fun LiveCallHeader(
         LazyRow(
             contentPadding = PaddingValues(horizontal = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
         ) {
+            items(TutorStyleMode.entries, key = { "mode_${it.name}" }) { mode ->
+                val selected = styleMode == mode
+                FilterChip(
+                    selected = selected,
+                    onClick = { onSelectStyleMode(mode) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (mode == TutorStyleMode.FRIEND) {
+                                Icons.Rounded.SentimentSatisfiedAlt
+                            } else {
+                                Icons.Rounded.School
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = { Text(mode.label, maxLines = 1, softWrap = false) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = if (mode == TutorStyleMode.FRIEND) {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            MaterialTheme.colorScheme.tertiary
+                        },
+                        selectedLabelColor = Color.White,
+                        selectedLeadingIconColor = Color.White,
+                        containerColor = Color.Black.copy(alpha = 0.50f),
+                        labelColor = Color.White.copy(alpha = 0.92f),
+                        iconColor = Color.White.copy(alpha = 0.85f)
+                    ),
+                    border = null,
+                    modifier = Modifier.testTag("live_style_${mode.name.lowercase()}")
+                )
+            }
+            item(key = "mode_scenario_spacer") {
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 2.dp)
+                        .width(1.dp)
+                        .size(width = 1.dp, height = 20.dp)
+                        .background(Color.White.copy(alpha = 0.30f))
+                )
+            }
             items(DEFAULT_SCENARIOS, key = { it.id }) { scenario ->
                 val selected = scenario.id == selectedScenario.id
                 FilterChip(

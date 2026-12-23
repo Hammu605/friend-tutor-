@@ -76,7 +76,9 @@ import com.example.auth.signOut
 import com.example.data.AiApiPoolStore
 import com.example.data.AppDestination
 import com.example.data.CallHistoryStore
+import com.example.data.FriendMemoryStore
 import com.example.data.GeminiTutorService
+import com.example.data.Humanizer
 import com.example.data.TutorRepository
 import com.example.data.UiState
 import com.example.data.UserSettingsStore
@@ -179,9 +181,14 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                     callAudioRouter.onProximityChanged(nearEar)
                 }
                 val apiPoolStore = AiApiPoolStore(app.applicationContext)
+                val friendMemoryStore = FriendMemoryStore(app.applicationContext)
+                Humanizer.loadStylePack(app.applicationContext)
                 TutorViewModel(
                     repository = TutorRepository(db),
-                    aiService = GeminiTutorService(apiPoolStore = apiPoolStore),
+                    aiService = GeminiTutorService(
+                        apiPoolStore = apiPoolStore,
+                        friendMemoryStore = friendMemoryStore
+                    ),
                     ttsPlayer = TtsAudioPlayer(app.applicationContext),
                     voiceRecorder = VoiceClipRecorder(app.applicationContext),
                     callAudioRouter = callAudioRouter,
@@ -191,7 +198,8 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                     currentUserId = currentUserId,
                     deviceTtsFallback = DeviceTtsFallback(app.applicationContext),
                     callHistoryStore = CallHistoryStore(app.applicationContext),
-                    apiPoolStore = apiPoolStore
+                    apiPoolStore = apiPoolStore,
+                    friendMemoryStore = friendMemoryStore
                 )
             }
         }
@@ -231,6 +239,7 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
     val callHistory by viewModel.callHistory.collectAsStateWithLifecycle()
     val isScreenSharing by viewModel.isScreenSharing.collectAsStateWithLifecycle()
     val aiPoolSnapshot by viewModel.aiPoolSnapshot.collectAsStateWithLifecycle()
+    val friendMemorySnapshot by viewModel.friendMemorySnapshot.collectAsStateWithLifecycle()
     val testingAiKeyId by viewModel.testingAiKeyId.collectAsStateWithLifecycle()
     val aiKeyStatusMessage by viewModel.aiKeyStatusMessage.collectAsStateWithLifecycle()
     val loadedAiModels by viewModel.loadedAiModels.collectAsStateWithLifecycle()
@@ -420,6 +429,8 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         playingTtsKey = playingTtsKey,
                         loadingTtsKey = loadingTtsKey,
                         onSelectScenario = { viewModel.selectLiveScenario(it) },
+                        styleMode = localPrefs.tutorStyleMode,
+                        onSelectStyleMode = { viewModel.setTutorStyleMode(it) },
                         onSelectVoice = { v ->
                             viewModel.updatePreferences(
                                 level = profile?.level ?: "B1",
@@ -458,6 +469,8 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         isMicRecording = isChatMicRecording,
                         isTranscribing = isChatTranscribing,
                         autoReadEnabled = localPrefs.autoReadTutorReplies,
+                        styleMode = localPrefs.tutorStyleMode,
+                        onSelectStyleMode = { viewModel.setTutorStyleMode(it) },
                         showSpeakerButtons = localPrefs.showChatSpeakerButtons,
                         showTranslateButtons = localPrefs.showChatTranslateButtons,
                         playingTtsKey = playingTtsKey,
@@ -602,7 +615,9 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         onOpenLevelCheck = { navigateTo(AppDestination.LEVEL_CHECK) },
                         onOpenCallHistory = { navigateTo(AppDestination.CALL_HISTORY) },
                         onOpenSpeakerVoices = { navigateTo(AppDestination.SPEAKERS) },
-                            onSignOut = {
+                        friendMemoryCount = friendMemorySnapshot.totalCount,
+                        onClearFriendMemory = { viewModel.clearFriendMemory() },
+                        onSignOut = {
                                 viewModel.stopSpeech()
                                 viewModel.stopScreenCast(context)
                                 viewModel.endLiveVoiceCall(saveSummary = false)

@@ -12,29 +12,26 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.sqrt
 
 private const val TAG = "BargeInDetector"
 private const val SAMPLE_RATE = 16000
-private const val STARTUP_IGNORE_MS = 500L
-private const val REQUIRED_CONSECUTIVE_HITS = 3
-private const val RMS_THRESHOLD_HEADSET_OR_EAR = 0.085f
-private const val RMS_THRESHOLD_SPEAKER = 0.165f
+private const val STARTUP_IGNORE_MS = 400L
+private const val REQUIRED_CONSECUTIVE_HITS = 2
+private const val RMS_THRESHOLD_HEADSET_OR_EAR = 0.042f
+private const val RMS_THRESHOLD_SPEAKER = 0.085f
 
 /**
  * Lightweight hardware-AEC barge-in listener used ONLY while Fish.audio TTS is playing.
- * The moment the learner starts speaking over the tutor, it triggers [onInterrupt]
- * so Fish.audio stops immediately just like Built-in Gemini Live!
+ * Each monitor coroutine owns its own local [AudioRecord] and audio effects so an older
+ * cancelled monitor can never release a newer monitor's hardware instance.
  */
 class BargeInDetector {
+    @Volatile
     private var monitorJob: Job? = null
-    @Volatile
-    private var activeRecord: AudioRecord? = null
-    @Volatile
-    private var echoCanceler: AcousticEchoCanceler? = null
-    @Volatile
-    private var noiseSuppressor: NoiseSuppressor? = null
 
     @SuppressLint("MissingPermission")
     fun start(
@@ -42,9 +39,16 @@ class BargeInDetector {
         isSpeakerOn: Boolean,
         onInterrupt: () -> Unit
     ) {
-        stop()
+        val previousJob = monitorJob
+        previousJob?.cancel()
         val threshold = if (isSpeakerOn) RMS_THRESHOLD_SPEAKER else RMS_THRESHOLD_HEADSET_OR_EAR
-        monitorJob = scope.launch(Dispatchers.IO) {
+        val newJob = scope.launch(Dispatchers.IO) {
+            // Ensure any prior monitor exits and releases its local AudioRecord first.
+            if (previousJob != null) {
+                runCatching { previousJob.cancelAndJoin() }
+            }
+            if (!isActive) return@launch
+
             val minBuf = AudioRecord.getMinBufferSize(
                 SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
@@ -67,7 +71,17 @@ class BargeInDetector {
                 return@launch
             }
 
-            activeRecord = record
+            var echoCanceler: AcousticEchoCanceler? = null
+            var noiseSuppressor: NoiseSuppressor? = null
+            val released = AtomicBoolean(false)
+
+            // Wake up a blocking read() on cancellation without touching any other coroutine's AudioRecord.
+            val completionHandle = coroutineContext.job.invokeOnCompletion { cause ->
+                if (cause != null && !released.get()) {
+                    runCatching { record.stop() }
+                }
+            }
+
             runCatching {
                 if (AcousticEchoCanceler.isAvailable()) {
                     echoCanceler = AcousticEchoCanceler.create(record.audioSessionId)?.apply {
@@ -114,43 +128,32 @@ class BargeInDetector {
             } catch (t: Throwable) {
                 Log.w(TAG, "Barge-in monitor stopped", t)
             } finally {
-                releaseHardware()
+                completionHandle.dispose()
+                released.set(true)
+                runCatching { echoCanceler?.release() }
+                runCatching { noiseSuppressor?.release() }
+                runCatching { record.stop() }
+                runCatching { record.release() }
             }
 
             if (interrupted && isActive) {
                 onInterrupt()
             }
         }
+        monitorJob = newJob
     }
 
     fun stop() {
         val job = monitorJob
         monitorJob = null
         job?.cancel()
-        releaseHardware()
     }
 
     suspend fun stopAndAwait() {
         val job = monitorJob
         monitorJob = null
         if (job != null) {
-            releaseHardware()
             runCatching { job.cancelAndJoin() }
-        } else {
-            releaseHardware()
-        }
-    }
-
-    private fun releaseHardware() {
-        val rec = activeRecord
-        activeRecord = null
-        runCatching { echoCanceler?.release() }
-        echoCanceler = null
-        runCatching { noiseSuppressor?.release() }
-        noiseSuppressor = null
-        if (rec != null) {
-            runCatching { rec.stop() }
-            runCatching { rec.release() }
         }
     }
 }

@@ -69,6 +69,7 @@ import com.example.audio.AudioRouteMode
 import com.example.audio.AudioRouteStatus
 import com.example.data.LiveTranscriptLine
 import com.example.data.TutorScenario
+import com.example.data.TutorStyleMode
 import com.example.ui.LiveConnectionState
 import com.example.ui.components.VoicePickerSheet
 import com.example.ui.screens.live.LiveCallControls
@@ -109,6 +110,8 @@ fun LiveVoiceScreen(
     playingTtsKey: String?,
     loadingTtsKey: String?,
     onSelectScenario: (TutorScenario) -> Unit,
+    styleMode: TutorStyleMode = TutorStyleMode.FRIEND,
+    onSelectStyleMode: (TutorStyleMode) -> Unit = {},
     onSelectVoice: (String) -> Unit,
     onSelectVoiceEngine: (Boolean) -> Unit,
     onPreviewVoice: (String) -> Unit,
@@ -264,6 +267,8 @@ fun LiveVoiceScreen(
                 liveActivityStatus = liveActivityStatus,
                 elapsedSeconds = elapsedSeconds,
                 selectedScenario = selectedScenario,
+                styleMode = styleMode,
+                onSelectStyleMode = onSelectStyleMode,
                 onOpenCallHistory = onOpenCallHistory,
                 onBack = {
                     if (isScreenSharing) {

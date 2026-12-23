@@ -17,6 +17,7 @@ import com.example.audio.VoiceClipRecorder
 import com.example.data.CallHistoryMessage
 import com.example.data.CallHistoryStore
 import com.example.data.DEFAULT_SCENARIOS
+import com.example.data.FriendMemoryStore
 import com.example.data.GeminiTutorService
 import com.example.data.LiveTranscriptLine
 import com.example.data.LocalTutorPreferences
@@ -55,7 +56,7 @@ private const val FISH_VAD_POLL_MS = 100L
 private const val FISH_SPEECH_ONSET_AMPLITUDE = 0.21f
 private const val FISH_SILENCE_AMPLITUDE = 0.15f
 private const val FISH_SPEECH_ONSET_TICKS = 2
-private const val FISH_SILENCE_SUBMIT_MS = 1150L
+private const val FISH_SILENCE_SUBMIT_MS = 700L
 private const val FISH_MAX_UTTERANCE_MS = 22_000L
 private const val FISH_IDLE_LISTEN_TIMEOUT_MS = 45_000L
 private const val CAMERA_FRAME_FRESH_MS = 12_000L
@@ -89,7 +90,8 @@ class LiveCallController(
     private val prefsProvider: () -> LocalTutorPreferences,
     private val levelProvider: () -> String,
     private val voiceProvider: () -> String,
-    private val emitEvent: (String) -> Unit
+    private val emitEvent: (String) -> Unit,
+    private val friendMemoryStore: FriendMemoryStore? = null
 ) {
     val audioRouteStatus: StateFlow<AudioRouteStatus> = callAudioRouter.status
     val isNearEar: StateFlow<Boolean> = proximityManager.isNearEar
@@ -273,6 +275,12 @@ class LiveCallController(
         }
     }
 
+    fun onStyleModeChanged() {
+        if (_liveState.value == LiveConnectionState.LIVE && !_useFishAudioCall.value) {
+            reconnectBuiltInLiveInSameChat(voiceProvider())
+        }
+    }
+
     private fun buildRecentContextSummary(): String? {
         val recent = _liveLines.value.filterNot { it.isSystemNote }.takeLast(14)
         if (recent.isEmpty()) return null
@@ -377,11 +385,12 @@ class LiveCallController(
     }
 
     private fun appendLiveTranscriptChunk(fromUser: Boolean, chunk: String) {
-        if (chunk.isBlank()) return
+        val cleaned = chunk.replace("**", "")
+        if (cleaned.isBlank()) return
         _liveLines.update { current ->
             val last = current.lastOrNull()
             if (last != null && last.fromUser == fromUser && !last.isFinal) {
-                current.dropLast(1) + last.copy(text = (last.text + chunk).replace("  ", " "))
+                current.dropLast(1) + last.copy(text = (last.text + cleaned).replace("  ", " "))
             } else {
                 val finalized = if (last != null && !last.isFinal) {
                     current.dropLast(1) + last.copy(isFinal = true)
@@ -389,7 +398,7 @@ class LiveCallController(
                 finalized + LiveTranscriptLine(
                     id = UUID.randomUUID().toString(),
                     fromUser = fromUser,
-                    text = chunk.trimStart(),
+                    text = cleaned.trimStart(),
                     isFinal = false
                 )
             }
@@ -466,7 +475,8 @@ class LiveCallController(
                         voiceName = voiceName,
                         scenario = _liveScenario.value,
                         level = levelProvider(),
-                        priorContext = contextToSend
+                        priorContext = contextToSend,
+                        styleMode = prefsProvider().tutorStyleMode
                     )
                 }
                 if (generation != liveSessionGeneration.get() || _useFishAudioCall.value) {
@@ -580,8 +590,7 @@ class LiveCallController(
     private fun speakInFishCallMode(key: String, text: String) {
         if (_liveState.value != LiveConnectionState.LIVE || !_useFishAudioCall.value) return
         _liveActivityStatus.value = "Live"
-        bargeInDetector.stop()
-        // Listen with hardware echo cancellation so speaking over Fish.audio immediately stops it!
+        // Listen with hardware echo cancellation; start() cancels & awaits any prior monitor safely.
         val isSpeaker = callAudioRouter.status.value.isSpeakerOn && !callAudioRouter.status.value.headphonesConnected
         bargeInDetector.start(
             scope = scope,
@@ -590,7 +599,7 @@ class LiveCallController(
                 scope.launch {
                     if (_liveState.value == LiveConnectionState.LIVE && _useFishAudioCall.value) {
                         speechController.stop()
-                        delay(120L)
+                        delay(100L)
                         startFishAutoListen()
                     }
                 }
@@ -601,9 +610,10 @@ class LiveCallController(
             text = text,
             expressive = false,
             forceFishAudio = true,
+            fastFishLiveMode = true,
             onPlaybackFinished = {
                 scope.launch {
-                    bargeInDetector.stop()
+                    bargeInDetector.stopAndAwait()
                     if (_liveState.value == LiveConnectionState.LIVE && _useFishAudioCall.value) {
                         startFishAutoListen()
                     }
@@ -702,7 +712,8 @@ class LiveCallController(
                         cameraJpegBytes = freshVisualFrameOrNull(),
                         recentHistory = buildRecentContextSummary(),
                         scenario = _liveScenario.value,
-                        level = levelProvider()
+                        level = levelProvider(),
+                        styleMode = prefsProvider().tutorStyleMode
                     )
                     if (_liveState.value != LiveConnectionState.LIVE || !_useFishAudioCall.value) return@launch
                     if (userText.isBlank() || replyText.isBlank()) {
@@ -711,19 +722,22 @@ class LiveCallController(
                         startFishAutoListen()
                         return@launch
                     }
+                    // Show live reply text immediately before Fish.audio finishes downloading TTS audio.
+                    friendMemoryStore?.recordTutorQuestionsFromText(replyText)
                     _liveLines.update { current ->
                         current +
                             LiveTranscriptLine(UUID.randomUUID().toString(), true, userText, isFinal = true) +
                             LiveTranscriptLine(UUID.randomUUID().toString(), false, replyText, isFinal = true)
                     }
                     val replyKey = "fish_call_${System.currentTimeMillis()}"
+                    _liveInlineError.value = null
                     _isFishCallProcessing.value = false
                     speakInFishCallMode(key = replyKey, text = replyText)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "Fast Fish turn failed", e)
-                    emitEvent(e.localizedMessage?.take(90) ?: "Voice turn failed.")
+                    _liveInlineError.value = e.localizedMessage?.take(120) ?: "Voice turn failed."
                     _isFishCallProcessing.value = false
                     delay(400L)
                     startFishAutoListen()
@@ -749,8 +763,16 @@ class LiveCallController(
             val history = _liveLines.value.dropLast(1).filterNot { it.isSystemNote }.map {
                 content(if (it.fromUser) "user" else "model") { text(it.text) }
             }
-            val reply = aiService.sendTutorChatTurn(history, userText, _liveScenario.value, levelProvider())
+            val reply = aiService.sendTutorChatTurn(
+                history = history,
+                userMessage = userText,
+                scenario = _liveScenario.value,
+                level = levelProvider(),
+                conciseVoiceReply = true,
+                styleMode = prefsProvider().tutorStyleMode
+            )
             if (_liveState.value != LiveConnectionState.LIVE || !_useFishAudioCall.value) return
+            // Show live reply text immediately before Fish.audio finishes downloading TTS audio.
             val replyLine = LiveTranscriptLine(UUID.randomUUID().toString(), false, reply.reply, isFinal = true)
             _liveLines.update { it + replyLine }
             _liveInlineError.value = null
@@ -864,7 +886,13 @@ class LiveCallController(
                 val history = _liveLines.value.dropLast(1).filterNot { it.isSystemNote }.map {
                     content(if (it.fromUser) "user" else "model") { text(it.text) }
                 }
-                val reply = aiService.sendTutorChatTurn(history, text, _liveScenario.value, levelProvider())
+                val reply = aiService.sendTutorChatTurn(
+                    history = history,
+                    userMessage = text,
+                    scenario = _liveScenario.value,
+                    level = levelProvider(),
+                    styleMode = prefsProvider().tutorStyleMode
+                )
                 _liveLines.update { it + LiveTranscriptLine(UUID.randomUUID().toString(), false, reply.reply, isFinal = true) }
             } catch (e: CancellationException) {
                 throw e
@@ -943,6 +971,22 @@ class LiveCallController(
         _liveSeconds.value = 0
 
         if (linesSnapshot.isNotEmpty()) {
+            friendMemoryStore?.recordTutorQuestionsFromMessages(linesSnapshot.map { it.fromUser to it.text })
+            if (friendMemoryStore != null && linesSnapshot.any { it.fromUser && it.text.length >= 4 }) {
+                val memoryTranscript = transcriptText
+                scope.launch {
+                    runCatching {
+                        val (facts, questions) = aiService.extractFriendMemory(
+                            transcript = memoryTranscript,
+                            existingFacts = friendMemoryStore.snapshot.value.facts
+                        )
+                        friendMemoryStore.mergeMemory(facts, questions)
+                    }.onFailure { err ->
+                        if (err is CancellationException) throw err
+                        Log.w(TAG, "Background call memory extraction skipped", err)
+                    }
+                }
+            }
             callHistoryStore.saveCall(
                 scenarioTitle = scenarioTitle,
                 voiceEngineLabel = engineLabel,

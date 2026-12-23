@@ -1,0 +1,87 @@
+{
+  "version": 1,
+  "bannedOpeners": [
+    "great question",
+    "that's a great question",
+    "that is a great question",
+    "what a great question",
+    "certainly",
+    "absolutely",
+    "definitely",
+    "of course",
+    "i'd be happy to",
+    "i would be happy to",
+    "i'd love to help",
+    "happy to help",
+    "sure thing",
+    "no problem at all",
+    "let's dive in",
+    "let's delve in",
+    "wonderful point",
+    "great point",
+    "thank you for sharing",
+    "thanks for sharing"
+  ],
+  "bannedClicheQuestions": [
+    "what's been the highlight of your day",
+    "what is the highlight of your day",
+    "highlight of your day",
+    "how does that make you feel",
+    "what are your hobbies",
+    "tell me more about your hobbies",
+    "how can i assist you today",
+    "is there anything else i can help you with",
+    "what else can i help you with"
+  ],
+  "formalReplacements": {
+    "delve": "dig",
+    "delving": "digging",
+    "crucial": "key",
+    "utilize": "use",
+    "utilizing": "using",
+    "utilized": "used",
+    "furthermore": "also",
+    "moreover": "plus",
+    "additionally": "also",
+    "commence": "start",
+    "assist": "help",
+    "purchase": "buy",
+    "reside": "live",
+    "regarding": "about",
+    "nevertheless": "still",
+    "comprehend": "get",
+    "demonstrate": "show",
+    "endeavor": "try"
+  },
+  "friendReactions": [
+    "Oh nice!",
+    "Haha, fair enough.",
+    "No way, really?",
+    "Oof, I feel that.",
+    "Yeah, that makes total sense.",
+    "Honestly, same here.",
+    "Wait, seriously?",
+    "That actually sounds fun.",
+    "Man, that's relatable.",
+    "Oh, I didn't expect that!"
+  ],
+  "teachingOpeners": [
+    "Good try.",
+    "Nice one.",
+    "Almost there.",
+    "Close!",
+    "Solid sentence.",
+    "You're getting it."
+  ],
+  "friendStarters": [
+    "Hey! Catch me up — anything funny happen to you recently?",
+    "Yo! Quick warm-up: what's something you've been low-key obsessed with lately?",
+    "Hey there! Tell me the last thing that made you laugh or annoyed you a bit.",
+    "Hey! If you could skip one chore forever, which one's going straight out the window?"
+  ],
+  "teachingStarters": [
+    "Hey! Let's do a quick speaking warm-up — tell me what you worked on today in two sentences.",
+    "Ready for a quick drill? Describe a place you visited recently and why you liked it.",
+    "Let's sharpen your phrasing today. Tell me about a goal you're working toward this month."
+  ]
+}

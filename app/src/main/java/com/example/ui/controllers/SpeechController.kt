@@ -52,6 +52,7 @@ class SpeechController(
         speedOverride: Float? = null,
         voiceOverride: String? = null,
         forceFishAudio: Boolean = false,
+        fastFishLiveMode: Boolean = false,
         onPlaybackFinished: (() -> Unit)? = null
     ) {
         if (playingTtsKey.value == key) {
@@ -72,7 +73,11 @@ class SpeechController(
             _loadingTtsKey.value = key
             try {
                 if (useFish) {
-                    val (bytes, mime) = fishAudioClient.synthesizeSpeech(cleanText, fishConfig)
+                    val (bytes, mime) = fishAudioClient.synthesizeSpeech(
+                        text = cleanText,
+                        config = fishConfig,
+                        fastLiveMode = fastFishLiveMode
+                    )
                     deviceTtsFallback.stop()
                     ttsPlayer.playAudio(
                         key = key,

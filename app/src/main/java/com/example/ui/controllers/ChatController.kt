@@ -4,6 +4,7 @@ import android.util.Log
 import com.example.audio.VoiceClipRecorder
 import com.example.data.ChatMessage
 import com.example.data.DEFAULT_SCENARIOS
+import com.example.data.FriendMemoryStore
 import com.example.data.GeminiTutorService
 import com.example.data.LocalTutorPreferences
 import com.example.data.TutorRepository
@@ -35,7 +36,8 @@ class ChatController(
     private val speechController: SpeechController,
     private val prefsProvider: () -> LocalTutorPreferences,
     private val levelProvider: () -> String,
-    private val emitEvent: (String) -> Unit
+    private val emitEvent: (String) -> Unit,
+    private val friendMemoryStore: FriendMemoryStore? = null
 ) {
     private val _selectedScenario = MutableStateFlow(DEFAULT_SCENARIOS.first())
     val selectedScenario: StateFlow<TutorScenario> = _selectedScenario.asStateFlow()
@@ -79,6 +81,7 @@ class ChatController(
 
     private val chatHistory = mutableListOf<Content>()
     private var chatStartedAtMs: Long = System.currentTimeMillis()
+    private var userTurnsSinceMemoryExtract: Int = 0
 
     fun selectScenario(scenario: TutorScenario) {
         _selectedScenario.value = scenario
@@ -117,10 +120,33 @@ class ChatController(
                     history = chatHistory.toList(),
                     userMessage = text,
                     scenario = _selectedScenario.value,
-                    level = levelProvider()
+                    level = levelProvider(),
+                    styleMode = prefsProvider().tutorStyleMode
                 )
                 chatHistory.add(content("user") { text(text) })
                 chatHistory.add(content("model") { text(reply.reply) })
+
+                friendMemoryStore?.recordTutorQuestionsFromText(reply.reply)
+                userTurnsSinceMemoryExtract += 1
+                if (friendMemoryStore != null && userTurnsSinceMemoryExtract >= 3) {
+                    userTurnsSinceMemoryExtract = 0
+                    val transcriptSnapshot = _chatMessages.value
+                        .filter { it.text.isNotBlank() && !it.streaming }
+                        .takeLast(12)
+                        .joinToString("\n") { (if (it.fromUser) "You: " else "Tutor: ") + it.text }
+                    scope.launch {
+                        runCatching {
+                            val (facts, questions) = aiService.extractFriendMemory(
+                                transcript = transcriptSnapshot,
+                                existingFacts = friendMemoryStore.snapshot.value.facts
+                            )
+                            friendMemoryStore.mergeMemory(facts, questions)
+                        }.onFailure { err ->
+                            if (err is CancellationException) throw err
+                            Log.w(TAG, "Background friend memory update skipped", err)
+                        }
+                    }
+                }
 
                 _chatMessages.value = _chatMessages.value.map { msg ->
                     when (msg.id) {

@@ -49,19 +49,24 @@ class FishAudioClient {
      */
     suspend fun synthesizeSpeech(
         text: String,
-        config: FishAudioConfig
+        config: FishAudioConfig,
+        fastLiveMode: Boolean = false
     ): Pair<ByteArray, String> = withContext(Dispatchers.IO) {
         val apiKey = config.apiKey.trim()
         require(apiKey.isNotEmpty()) { "Please enter your Fish.audio API key first." }
-        val cleanText = text.trim().take(1200)
+        val cleanText = text.trim().take(if (fastLiveMode) 450 else 1200)
         require(cleanText.isNotEmpty()) { "Nothing to speak." }
 
-        val candidateModels = when (config.model.trim()) {
-            "s2.5-free" -> listOf("s2.5-free", "s2.1-pro-free", "s3-pro-free")
-            "s3-pro-free" -> listOf("s3-pro-free", "s2.1-pro-free")
-            "s3-pro" -> listOf("s3-pro", "s3-pro-free", "s2.1-pro-free")
-            else -> listOf(config.model.trim().ifBlank { "s2.1-pro-free" }, "s3-pro-free")
-        }.distinct()
+        val candidateModels = if (fastLiveMode) {
+            listOf("s2.1-pro-free")
+        } else {
+            when (config.model.trim()) {
+                "s2.5-free" -> listOf("s2.5-free", "s2.1-pro-free", "s3-pro-free")
+                "s3-pro-free" -> listOf("s3-pro-free", "s2.1-pro-free")
+                "s3-pro" -> listOf("s3-pro", "s3-pro-free", "s2.1-pro-free")
+                else -> listOf(config.model.trim().ifBlank { "s2.1-pro-free" }, "s3-pro-free")
+            }.distinct()
+        }
 
         var lastError: Exception? = null
         for (modelHeader in candidateModels) {
@@ -71,13 +76,15 @@ class FishAudioClient {
                     text = cleanText,
                     modelHeader = modelHeader,
                     referenceId = config.voiceId.trim().takeIf { it.isNotEmpty() },
-                    bitrateKbps = config.bitrateKbps.coerceIn(64, 192)
+                    bitrateKbps = if (fastLiveMode) 64 else config.bitrateKbps.coerceIn(64, 192),
+                    connectTimeoutMs = if (fastLiveMode) 10_000 else 15_000,
+                    readTimeoutMs = if (fastLiveMode) 15_000 else 25_000
                 )
                 return@withContext bytes to "audio/mpeg"
             } catch (e: Exception) {
                 lastError = e
                 // If key itself is invalid (401/403), stop trying other models immediately
-                if (e.message?.contains("401") == true || e.message?.contains("403") == true) {
+                if (fastLiveMode || e.message?.contains("401") == true || e.message?.contains("403") == true) {
                     throw e
                 }
             }
@@ -90,13 +97,15 @@ class FishAudioClient {
         text: String,
         modelHeader: String,
         referenceId: String?,
-        bitrateKbps: Int
+        bitrateKbps: Int,
+        connectTimeoutMs: Int = 15000,
+        readTimeoutMs: Int = 25000
     ): ByteArray {
         val url = URL("https://api.fish.audio/v1/tts")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 15000
-            readTimeout = 25000
+            connectTimeout = connectTimeoutMs
+            readTimeout = readTimeoutMs
             doOutput = true
             setRequestProperty("Authorization", "Bearer $apiKey")
             setRequestProperty("Content-Type", "application/json")
