@@ -15,35 +15,30 @@ enum class AiProvider(
     val displayName: String,
     val defaultBaseUrl: String,
     val defaultModel: String,
-    val defaultDailyLimit: Int,
     val keyHint: String
 ) {
     GEMINI(
         displayName = "Google Gemini",
         defaultBaseUrl = "https://generativelanguage.googleapis.com",
         defaultModel = "gemini-2.5-flash",
-        defaultDailyLimit = 20,
         keyHint = "AIzaSy..."
     ),
     OPENROUTER(
         displayName = "OpenRouter",
         defaultBaseUrl = "https://openrouter.ai/api/v1",
         defaultModel = "google/gemini-2.0-flash-exp:free",
-        defaultDailyLimit = 50,
         keyHint = "sk-or-v1-..."
     ),
     GROQ(
         displayName = "Groq",
         defaultBaseUrl = "https://api.groq.com/openai/v1",
         defaultModel = "llama-3.3-70b-versatile",
-        defaultDailyLimit = 100,
         keyHint = "gsk_..."
     ),
     OPENAI_COMPAT(
         displayName = "Custom OpenAI",
         defaultBaseUrl = "https://api.openai.com/v1",
         defaultModel = "gpt-4o-mini",
-        defaultDailyLimit = 100,
         keyHint = "sk-..."
     )
 }
@@ -51,9 +46,40 @@ enum class AiProvider(
 enum class ApiKeyStatus(val label: String) {
     READY("Ready"),
     ACTIVE("Active"),
-    QUOTA_HIT("Quota Hit"),
+    QUOTA_HIT("Limit Hit"),
     ERROR("Error"),
     PAUSED("Paused")
+}
+
+private val SERVER_LIMIT_REGEX = Regex("""limit[:\s=]+(\d+)""", RegexOption.IGNORE_CASE)
+private val RETRY_DURATION_REGEX = Regex(
+    """retry in\s+(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?""",
+    RegexOption.IGNORE_CASE
+)
+
+private fun parseServerLimit(errorMsg: String): Int? =
+    SERVER_LIMIT_REGEX.find(errorMsg)?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it > 0 }
+
+private fun parseRetryDurationMs(errorMsg: String): Long? {
+    val m = RETRY_DURATION_REGEX.find(errorMsg) ?: return null
+    val hours = m.groupValues.getOrNull(1)?.toLongOrNull() ?: 0L
+    val mins = m.groupValues.getOrNull(2)?.toLongOrNull() ?: 0L
+    val secs = m.groupValues.getOrNull(3)?.toDoubleOrNull()?.toLong() ?: 0L
+    val totalMs = ((hours * 3600L) + (mins * 60L) + secs) * 1000L
+    return totalMs.takeIf { it > 0L }
+}
+
+fun formatCooldownRemaining(exhaustedUntilMs: Long): String? {
+    val diffMs = exhaustedUntilMs - System.currentTimeMillis()
+    if (diffMs <= 0L) return null
+    val totalSec = diffMs / 1000L
+    val hours = totalSec / 3600L
+    val mins = (totalSec % 3600L) / 60L
+    return when {
+        hours > 0 -> "Resets in ${hours}h ${mins}m"
+        mins > 0 -> "Resets in ${mins}m"
+        else -> "Resets in <1m"
+    }
 }
 
 data class AiApiKeyEntry(
@@ -63,7 +89,8 @@ data class AiApiKeyEntry(
     val apiKey: String,
     val baseUrl: String,
     val model: String,
-    val dailyLimit: Int = provider.defaultDailyLimit,
+    /** 0 means Auto-detect from real server responses (never a fake hardcoded limit). */
+    val dailyLimit: Int = 0,
     val usedToday: Int = 0,
     val totalUsed: Int = 0,
     val lastResetDate: String = todayKey(),
@@ -71,10 +98,20 @@ data class AiApiKeyEntry(
     val exhaustedUntilMs: Long = 0L,
     val lastError: String? = null,
     val creditInfo: String? = null,
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    val limitFromServer: Boolean = false
 ) {
-    val remainingToday: Int
-        get() = (dailyLimit - usedToday).coerceAtLeast(0)
+    val hasKnownLimit: Boolean
+        get() = dailyLimit > 0
+
+    val remainingToday: Int?
+        get() = if (dailyLimit > 0) (dailyLimit - usedToday).coerceAtLeast(0) else null
+
+    val usedPercent: Int?
+        get() = if (dailyLimit > 0) ((usedToday.toFloat() / dailyLimit.toFloat()) * 100f).toInt().coerceIn(0, 100) else null
+
+    val remainingPercent: Int?
+        get() = usedPercent?.let { (100 - it).coerceIn(0, 100) }
 
     val isAvailableNow: Boolean
         get() {
@@ -98,15 +135,26 @@ data class AiApiKeyEntry(
 data class BuiltInQuotaState(
     val usedToday: Int = 0,
     val totalUsed: Int = 0,
-    val dailyLimit: Int = 20,
+    /** 0 means Auto-detect real server cap (only populated when server returns a real limit). */
+    val dailyLimit: Int = 0,
     val lastResetDate: String = todayKey(),
     val status: ApiKeyStatus = ApiKeyStatus.READY,
     val exhaustedUntilMs: Long = 0L,
     val lastError: String? = null,
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    val limitFromServer: Boolean = false
 ) {
-    val remainingToday: Int
-        get() = (dailyLimit - usedToday).coerceAtLeast(0)
+    val hasKnownLimit: Boolean
+        get() = dailyLimit > 0
+
+    val remainingToday: Int?
+        get() = if (dailyLimit > 0) (dailyLimit - usedToday).coerceAtLeast(0) else null
+
+    val usedPercent: Int?
+        get() = if (dailyLimit > 0) ((usedToday.toFloat() / dailyLimit.toFloat()) * 100f).toInt().coerceIn(0, 100) else null
+
+    val remainingPercent: Int?
+        get() = usedPercent?.let { (100 - it).coerceIn(0, 100) }
 
     val isAvailableNow: Boolean
         get() = enabled && !(status == ApiKeyStatus.QUOTA_HIT && System.currentTimeMillis() < exhaustedUntilMs)
@@ -118,15 +166,52 @@ data class AiPoolSnapshot(
     val autoRotateEnabled: Boolean = true,
     val activeSourceLabel: String = "App Default (AI Studio)",
     val lastSwitchMessage: String? = null
-)
+) {
+    val totalUsedToday: Int
+        get() = (if (builtIn.enabled) builtIn.usedToday else 0) +
+            keys.filter { it.enabled }.sumOf { it.usedToday }
+
+    val totalCallsAllTime: Int
+        get() = builtIn.totalUsed + keys.sumOf { it.totalUsed }
+
+    val totalEnabledSources: Int
+        get() = (if (builtIn.enabled) 1 else 0) + keys.count { it.enabled }
+
+    val readySourcesCount: Int
+        get() = (if (builtIn.isAvailableNow) 1 else 0) + keys.count { it.isAvailableNow }
+
+    /**
+     * Real percentage ONLY when every enabled source has a real server-reported or user-entered limit.
+     * Returns null when server hasn't reported a numeric cap (never shows fake percentages).
+     */
+    val knownTotalDailyLimit: Int
+        get() = (if (builtIn.enabled && builtIn.dailyLimit > 0) builtIn.dailyLimit else 0) +
+            keys.filter { it.enabled && it.dailyLimit > 0 }.sumOf { it.dailyLimit }
+
+    val hasCompleteKnownLimit: Boolean
+        get() {
+            val enabledBuiltInOk = !builtIn.enabled || builtIn.dailyLimit > 0
+            val enabledKeysOk = keys.filter { it.enabled }.all { it.dailyLimit > 0 }
+            return totalEnabledSources > 0 && enabledBuiltInOk && enabledKeysOk && knownTotalDailyLimit > 0
+        }
+
+    val totalUsedPercent: Int?
+        get() = if (hasCompleteKnownLimit) {
+            ((totalUsedToday.toFloat() / knownTotalDailyLimit.toFloat()) * 100f).toInt().coerceIn(0, 100)
+        } else null
+
+    val totalRemainingPercent: Int?
+        get() = totalUsedPercent?.let { (100 - it).coerceIn(0, 100) }
+}
 
 fun todayKey(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
-private const val QUOTA_COOLDOWN_MS = 60L * 60L * 1000L // 1 hour auto-retry cooldown
+private const val DEFAULT_QUOTA_COOLDOWN_MS = 60L * 60L * 1000L
 
 /**
- * Private device-local store for the multi-provider AI API fallback pool & daily quota tracker.
- * Automatically resets daily counts each morning and cycles across keys when quota errors hit.
+ * Device-local store tracking real API usage, real server-reported limits & reset timers
+ * (parsed directly from HTTP 429 / Gemini QuotaExceeded responses), and automatic key rotation.
+ * Never fabricates hardcoded 20/day limits.
  */
 class AiApiPoolStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(
@@ -140,15 +225,21 @@ class AiApiPoolStore(context: Context) {
     private fun loadAndNormalize(): AiPoolSnapshot {
         val today = todayKey()
         val now = System.currentTimeMillis()
+        val savedLimitFromServer = prefs.getBoolean("builtin_limit_from_server", false)
+        val rawSavedLimit = prefs.getInt("builtin_daily_limit", 0)
+        // Automatically migrate away from old hardcoded fake 20-limit default
+        val cleanBuiltInLimit = if (savedLimitFromServer) rawSavedLimit.coerceAtLeast(0) else 0
+
         val builtInRaw = BuiltInQuotaState(
             usedToday = prefs.getInt("builtin_used_today", 0),
             totalUsed = prefs.getInt("builtin_total_used", 0),
-            dailyLimit = prefs.getInt("builtin_daily_limit", 20).coerceAtLeast(1),
+            dailyLimit = cleanBuiltInLimit,
             lastResetDate = prefs.getString("builtin_reset_date", today).orEmpty().ifBlank { today },
             status = parseStatus(prefs.getString("builtin_status", null)),
             exhaustedUntilMs = prefs.getLong("builtin_exhausted_until", 0L),
             lastError = prefs.getString("builtin_last_error", null),
-            enabled = prefs.getBoolean("builtin_enabled", true)
+            enabled = prefs.getBoolean("builtin_enabled", true),
+            limitFromServer = savedLimitFromServer
         )
         val builtIn = normalizeBuiltIn(builtInRaw, today, now)
 
@@ -167,7 +258,7 @@ class AiApiPoolStore(context: Context) {
                         apiKey = o.optString("apiKey"),
                         baseUrl = o.optString("baseUrl").ifBlank { prov.defaultBaseUrl },
                         model = o.optString("model").ifBlank { prov.defaultModel },
-                        dailyLimit = o.optInt("dailyLimit", prov.defaultDailyLimit).coerceAtLeast(1),
+                        dailyLimit = o.optInt("dailyLimit", 0).coerceAtLeast(0),
                         usedToday = o.optInt("usedToday", 0).coerceAtLeast(0),
                         totalUsed = o.optInt("totalUsed", 0).coerceAtLeast(0),
                         lastResetDate = o.optString("lastResetDate").ifBlank { today },
@@ -175,7 +266,8 @@ class AiApiPoolStore(context: Context) {
                         exhaustedUntilMs = o.optLong("exhaustedUntilMs", 0L),
                         lastError = o.optString("lastError").takeIf { it.isNotBlank() },
                         creditInfo = o.optString("creditInfo").takeIf { it.isNotBlank() },
-                        enabled = o.optBoolean("enabled", true)
+                        enabled = o.optBoolean("enabled", true),
+                        limitFromServer = o.optBoolean("limitFromServer", false)
                     )
                     add(normalizeEntry(entry, today, now))
                 }
@@ -225,7 +317,7 @@ class AiApiPoolStore(context: Context) {
     private fun computeActiveLabel(builtIn: BuiltInQuotaState, keys: List<AiApiKeyEntry>): String {
         if (builtIn.isAvailableNow) return "App Default (AI Studio)"
         val next = keys.firstOrNull { it.isAvailableNow }
-        return next?.let { "${it.label} (${it.provider.displayName})" } ?: "All keys cooling down (auto-retry)"
+        return next?.let { "${it.label} (${it.provider.displayName})" } ?: "All sources cooling down"
     }
 
     private fun persist(snap: AiPoolSnapshot) {
@@ -248,6 +340,7 @@ class AiApiPoolStore(context: Context) {
                     if (!e.lastError.isNullOrBlank()) put("lastError", e.lastError)
                     if (!e.creditInfo.isNullOrBlank()) put("creditInfo", e.creditInfo)
                     put("enabled", e.enabled)
+                    put("limitFromServer", e.limitFromServer)
                 }
             )
         }
@@ -255,6 +348,7 @@ class AiApiPoolStore(context: Context) {
             .putInt("builtin_used_today", snap.builtIn.usedToday)
             .putInt("builtin_total_used", snap.builtIn.totalUsed)
             .putInt("builtin_daily_limit", snap.builtIn.dailyLimit)
+            .putBoolean("builtin_limit_from_server", snap.builtIn.limitFromServer)
             .putString("builtin_reset_date", snap.builtIn.lastResetDate)
             .putString("builtin_status", snap.builtIn.status.name)
             .putLong("builtin_exhausted_until", snap.builtIn.exhaustedUntilMs)
@@ -297,15 +391,6 @@ class AiApiPoolStore(context: Context) {
     }
 
     @Synchronized
-    fun setBuiltInDailyLimit(limit: Int) {
-        val cur = _snapshot.value
-        val b = cur.builtIn.copy(dailyLimit = limit.coerceIn(1, 100_000))
-        val updated = cur.copy(builtIn = b)
-        _snapshot.value = updated
-        persist(updated)
-    }
-
-    @Synchronized
     fun resetBuiltInQuota() {
         val cur = _snapshot.value
         val b = cur.builtIn.copy(
@@ -337,23 +422,27 @@ class AiApiPoolStore(context: Context) {
     @Synchronized
     fun recordBuiltInFailure(isQuota: Boolean, errorMsg: String) {
         val cur = refreshNow()
+        val realLimit = if (isQuota) parseServerLimit(errorMsg) else null
+        val realCooldownMs = if (isQuota) parseRetryDurationMs(errorMsg) ?: DEFAULT_QUOTA_COOLDOWN_MS else 0L
         val b = if (isQuota) {
             cur.builtIn.copy(
+                dailyLimit = realLimit ?: cur.builtIn.dailyLimit,
+                limitFromServer = realLimit != null || cur.builtIn.limitFromServer,
                 status = ApiKeyStatus.QUOTA_HIT,
-                exhaustedUntilMs = System.currentTimeMillis() + QUOTA_COOLDOWN_MS,
-                lastError = errorMsg.take(180)
+                exhaustedUntilMs = System.currentTimeMillis() + realCooldownMs,
+                lastError = errorMsg.take(220)
             )
         } else {
             cur.builtIn.copy(
                 status = ApiKeyStatus.ERROR,
-                lastError = errorMsg.take(180)
+                lastError = errorMsg.take(220)
             )
         }
         val nextLabel = computeActiveLabel(b, cur.keys)
         val updated = cur.copy(
             builtIn = b,
             activeSourceLabel = nextLabel,
-            lastSwitchMessage = if (isQuota) "AI Studio quota hit → switched to $nextLabel" else null
+            lastSwitchMessage = if (isQuota) "AI Studio limit hit → switched to $nextLabel" else null
         )
         _snapshot.value = updated
         persist(updated)
@@ -367,7 +456,7 @@ class AiApiPoolStore(context: Context) {
             apiKey = entry.apiKey.trim(),
             baseUrl = entry.baseUrl.trim().trimEnd('/').ifBlank { entry.provider.defaultBaseUrl },
             model = entry.model.trim().ifBlank { entry.provider.defaultModel },
-            dailyLimit = entry.dailyLimit.coerceIn(1, 100_000),
+            dailyLimit = entry.dailyLimit.coerceIn(0, 100_000),
             status = if (entry.enabled) ApiKeyStatus.READY else ApiKeyStatus.PAUSED
         )
         val exists = cur.keys.any { it.id == clean.id }
@@ -472,18 +561,22 @@ class AiApiPoolStore(context: Context) {
     @Synchronized
     fun recordKeyFailure(id: String, isQuota: Boolean, errorMsg: String) {
         val cur = refreshNow()
+        val realLimit = if (isQuota) parseServerLimit(errorMsg) else null
+        val realCooldownMs = if (isQuota) parseRetryDurationMs(errorMsg) ?: DEFAULT_QUOTA_COOLDOWN_MS else 0L
         val nextKeys = cur.keys.map {
             if (it.id == id) {
                 if (isQuota) {
                     it.copy(
+                        dailyLimit = realLimit ?: it.dailyLimit,
+                        limitFromServer = realLimit != null || it.limitFromServer,
                         status = ApiKeyStatus.QUOTA_HIT,
-                        exhaustedUntilMs = System.currentTimeMillis() + QUOTA_COOLDOWN_MS,
-                        lastError = errorMsg.take(180)
+                        exhaustedUntilMs = System.currentTimeMillis() + realCooldownMs,
+                        lastError = errorMsg.take(220)
                     )
                 } else {
                     it.copy(
                         status = ApiKeyStatus.ERROR,
-                        lastError = errorMsg.take(180)
+                        lastError = errorMsg.take(220)
                     )
                 }
             } else it
@@ -492,7 +585,7 @@ class AiApiPoolStore(context: Context) {
         val updated = cur.copy(
             keys = nextKeys,
             activeSourceLabel = nextLabel,
-            lastSwitchMessage = if (isQuota) "Quota hit → switched to $nextLabel" else null
+            lastSwitchMessage = if (isQuota) "API limit hit → switched to $nextLabel" else null
         )
         _snapshot.value = updated
         persist(updated)

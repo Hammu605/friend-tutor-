@@ -65,6 +65,7 @@ private val SPEED_OPTIONS = listOf(0.6f to "0.6x", 0.75f to "0.75x", 1.0f to "1.
 fun SettingsScreen(
     profile: UserProfile?,
     localPrefs: LocalTutorPreferences,
+    aiQuotaSummary: String,
     onBack: () -> Unit,
     onSave: (level: String, dailyGoalMinutes: Int, preferredVoice: String) -> Unit,
     onToggleAutoRead: (Boolean) -> Unit,
@@ -212,7 +213,7 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("AI API Keys & Quota (Auto-Switch)")
+                        Text(aiQuotaSummary, maxLines = 1)
                     }
                 }
             }

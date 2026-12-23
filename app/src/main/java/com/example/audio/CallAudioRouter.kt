@@ -30,8 +30,9 @@ data class AudioRouteStatus(
 )
 
 /**
- * Manages real phone-call style audio routing (Top Earpiece, Speaker, Wired/USB/Bluetooth Headphones).
- * Works cleanly alongside AudioTrack configured with AudioAttributes.USAGE_VOICE_COMMUNICATION.
+ * Manages real phone-call style audio routing (Wired/USB/Bluetooth Headphones, Top Earpiece, Speaker).
+ * On Android 12+, properly selects from availableCommunicationDevices so Bluetooth/wired headsets
+ * reliably receive live call and TTS audio instead of falling back to the phone speaker.
  */
 class CallAudioRouter(context: Context) {
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -83,8 +84,10 @@ class CallAudioRouter(context: Context) {
             return
         }
         _status.value = current.copy(isNearEar = nearEar)
-        // Only auto-switch to earpiece in AUTO or EARPIECE mode
-        if (nearEar && current.earpieceAvailable) {
+        // Only switch hardware route when actually moving FROM Speaker TO Earpiece;
+        // redundant mid-stream setCommunicationDevice calls briefly mute/stall live audio!
+        // Never auto-switch back to Speaker when pulling away from ear.
+        if (nearEar && current.earpieceAvailable && current.isSpeakerOn) {
             routeHardware(AudioRouteMode.EARPIECE)
             _status.value = _status.value.copy(
                 activeRouteLabel = "Top Earpiece",
@@ -97,13 +100,16 @@ class CallAudioRouter(context: Context) {
     fun applyRoute(mode: AudioRouteMode) {
         val outputDevices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
         val headsetDevice = findHeadphoneDevice(outputDevices)
+        val commHeadset = findCommunicationHeadphone()
+        val hasHeadphones = commHeadset != null || headsetDevice != null
         val earpieceDevice = outputDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
 
         val effectiveMode = when {
-            mode == AudioRouteMode.AUTO && headsetDevice != null -> AudioRouteMode.HEADPHONES
+            // Whenever headphones are connected and user didn't explicitly force speaker, prefer headphones!
+            hasHeadphones && mode != AudioRouteMode.SPEAKER -> AudioRouteMode.HEADPHONES
             mode == AudioRouteMode.AUTO && earpieceDevice != null -> AudioRouteMode.EARPIECE
             mode == AudioRouteMode.AUTO -> AudioRouteMode.SPEAKER
-            mode == AudioRouteMode.HEADPHONES && headsetDevice == null -> {
+            mode == AudioRouteMode.HEADPHONES && !hasHeadphones -> {
                 if (earpieceDevice != null) AudioRouteMode.EARPIECE else AudioRouteMode.SPEAKER
             }
             mode == AudioRouteMode.EARPIECE && earpieceDevice == null -> AudioRouteMode.SPEAKER
@@ -111,11 +117,12 @@ class CallAudioRouter(context: Context) {
         }
 
         if (isCallActive) {
-            routeHardware(effectiveMode, headsetDevice, earpieceDevice)
+            routeHardware(effectiveMode, commHeadset ?: headsetDevice, earpieceDevice)
         }
 
+        val activeDeviceForName = commHeadset ?: headsetDevice
         val activeLabel = when (effectiveMode) {
-            AudioRouteMode.HEADPHONES -> headsetDevice?.let { describeDevice(it) } ?: "Headphones"
+            AudioRouteMode.HEADPHONES -> activeDeviceForName?.let { describeDevice(it) } ?: "Headphones"
             AudioRouteMode.EARPIECE -> "Top Earpiece"
             AudioRouteMode.SPEAKER, AudioRouteMode.AUTO -> "Speaker"
         }
@@ -123,11 +130,27 @@ class CallAudioRouter(context: Context) {
         _status.value = _status.value.copy(
             selectedMode = mode,
             activeRouteLabel = activeLabel,
-            headphonesConnected = headsetDevice != null,
-            headphoneName = headsetDevice?.let { describeDevice(it) },
+            headphonesConnected = hasHeadphones,
+            headphoneName = activeDeviceForName?.let { describeDevice(it) },
             earpieceAvailable = earpieceDevice != null,
             isSpeakerOn = effectiveMode == AudioRouteMode.SPEAKER
         )
+    }
+
+    private fun findCommunicationHeadphone(): AudioDeviceInfo? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+        val commDevices = audioManager.availableCommunicationDevices
+        val priorityTypes = listOf(
+            AudioDeviceInfo.TYPE_BLE_HEADSET,
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+        )
+        for (type in priorityTypes) {
+            commDevices.firstOrNull { it.type == type }?.let { return it }
+        }
+        return null
     }
 
     private fun routeHardware(
@@ -136,31 +159,40 @@ class CallAudioRouter(context: Context) {
         cachedEarpiece: AudioDeviceInfo? = null
     ) {
         val outputDevices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-        val headsetDevice = cachedHeadset ?: findHeadphoneDevice(outputDevices)
+        val commHeadset = findCommunicationHeadphone()
+        val headsetDevice = commHeadset ?: cachedHeadset ?: findHeadphoneDevice(outputDevices)
         val earpieceDevice = cachedEarpiece ?: outputDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
         val speakerDevice = outputDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
 
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val commDevices = audioManager.availableCommunicationDevices
                 val targetDevice = when (effectiveMode) {
-                    AudioRouteMode.HEADPHONES -> headsetDevice
-                    AudioRouteMode.EARPIECE -> earpieceDevice
-                    AudioRouteMode.SPEAKER, AudioRouteMode.AUTO -> speakerDevice
+                    AudioRouteMode.HEADPHONES -> commHeadset ?: commDevices.firstOrNull { it.type == headsetDevice?.type }
+                    AudioRouteMode.EARPIECE -> commDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE } ?: earpieceDevice
+                    AudioRouteMode.SPEAKER, AudioRouteMode.AUTO -> commDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER } ?: speakerDevice
                 }
-                if (targetDevice != null) {
-                    audioManager.setCommunicationDevice(targetDevice)
-                } else {
+                if (targetDevice != null && commDevices.any { it.id == targetDevice.id }) {
+                    val alreadySelected = audioManager.communicationDevice?.id == targetDevice.id
+                    if (!alreadySelected) {
+                        val ok = audioManager.setCommunicationDevice(targetDevice)
+                        Log.d(TAG, "setCommunicationDevice(${describeDevice(targetDevice)}) -> $ok")
+                    }
+                } else if (audioManager.communicationDevice != null) {
                     audioManager.clearCommunicationDevice()
                 }
             }
-            // Keep legacy flag aligned on older devices and OEM audio HALs
+
             @Suppress("DEPRECATION")
             when (effectiveMode) {
                 AudioRouteMode.HEADPHONES -> {
                     audioManager.isSpeakerphoneOn = false
-                    if (headsetDevice?.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
+                    if (headsetDevice?.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || commHeadset?.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
                         audioManager.startBluetoothSco()
                         audioManager.isBluetoothScoOn = true
+                    } else {
+                        audioManager.isBluetoothScoOn = false
+                        audioManager.stopBluetoothSco()
                     }
                 }
                 AudioRouteMode.EARPIECE -> {
@@ -181,19 +213,20 @@ class CallAudioRouter(context: Context) {
 
     fun refreshDevices() {
         val outputDevices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-        val headsetDevice = findHeadphoneDevice(outputDevices)
+        val commHeadset = findCommunicationHeadphone()
+        val headsetDevice = commHeadset ?: findHeadphoneDevice(outputDevices)
+        val hasHeadphones = headsetDevice != null
         val earpieceDevice = outputDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
         val current = _status.value
         val activeLabel = when {
-            headsetDevice != null && (current.selectedMode == AudioRouteMode.AUTO || current.selectedMode == AudioRouteMode.HEADPHONES) ->
-                describeDevice(headsetDevice)
+            hasHeadphones && current.selectedMode != AudioRouteMode.SPEAKER -> describeDevice(headsetDevice!!)
             current.selectedMode == AudioRouteMode.SPEAKER -> "Speaker"
             earpieceDevice != null -> "Top Earpiece"
             else -> "Speaker"
         }
         _status.value = current.copy(
             activeRouteLabel = activeLabel,
-            headphonesConnected = headsetDevice != null,
+            headphonesConnected = hasHeadphones,
             headphoneName = headsetDevice?.let { describeDevice(it) },
             earpieceAvailable = earpieceDevice != null,
             isSpeakerOn = activeLabel == "Speaker"

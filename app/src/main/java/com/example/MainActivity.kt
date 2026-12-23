@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -50,6 +51,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -224,6 +226,8 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
     val fishStatusMessage by viewModel.fishStatusMessage.collectAsStateWithLifecycle()
     val audioRouteStatus by viewModel.audioRouteStatus.collectAsStateWithLifecycle()
     val isNearEar by viewModel.isNearEar.collectAsStateWithLifecycle()
+    val isSensorArmed by viewModel.isSensorArmed.collectAsStateWithLifecycle()
+    val shouldBlackoutScreen by viewModel.shouldBlackoutScreen.collectAsStateWithLifecycle()
     val callHistory by viewModel.callHistory.collectAsStateWithLifecycle()
     val isScreenSharing by viewModel.isScreenSharing.collectAsStateWithLifecycle()
     val aiPoolSnapshot by viewModel.aiPoolSnapshot.collectAsStateWithLifecycle()
@@ -244,6 +248,7 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
 
     val liveState by viewModel.liveState.collectAsStateWithLifecycle()
     val liveError by viewModel.liveError.collectAsStateWithLifecycle()
+    val liveActivityStatus by viewModel.liveActivityStatus.collectAsStateWithLifecycle()
     val liveSeconds by viewModel.liveSeconds.collectAsStateWithLifecycle()
     val liveScenario by viewModel.liveScenario.collectAsStateWithLifecycle()
     val liveLines by viewModel.liveLines.collectAsStateWithLifecycle()
@@ -291,7 +296,11 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
             containerColor = MaterialTheme.colorScheme.background,
             // Exclude IME here so active screens apply .imePadding() exactly ONCE (no huge gap!)
             contentWindowInsets = WindowInsets.safeDrawing.exclude(WindowInsets.ime),
-            snackbarHost = { SnackbarHost(snackbarHostState) },
+            snackbarHost = {
+                if (currentDestination != AppDestination.VOICE) {
+                    SnackbarHost(snackbarHostState)
+                }
+            },
             bottomBar = {
                 if (!useNavRail && !isKeyboardOpen && !isSubPageFullScreen) {
                     NavigationBar(
@@ -377,18 +386,20 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                                 source = "daily"
                             )
                         },
-                        onOpenSettings = { navigateTo(AppDestination.SETTINGS) },
                         onDeleteSession = { viewModel.deleteSession(it) }
                     )
 
                     AppDestination.VOICE -> LiveVoiceScreen(
                         liveState = liveState,
                         liveError = liveError,
+                        liveActivityStatus = liveActivityStatus,
                         elapsedSeconds = liveSeconds,
                         selectedScenario = liveScenario,
                         preferredVoice = profile?.preferredVoice ?: "Kore",
                         audioRouteStatus = audioRouteStatus,
                         isNearEar = isNearEar,
+                        isSensorArmed = isSensorArmed,
+                        shouldBlackoutScreen = shouldBlackoutScreen,
                         useFishAudioCall = useFishAudioCall,
                         fishAudioAvailable = localPrefs.fishAudio.apiKey.isNotBlank(),
                         isScreenSharing = isScreenSharing,
@@ -404,14 +415,18 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                             viewModel.updatePreferences(
                                 level = profile?.level ?: "B1",
                                 dailyGoalMinutes = profile?.dailyGoalMinutes?.toInt() ?: 15,
-                                preferredVoice = v
+                                preferredVoice = v,
+                                showToast = false
                             )
+                            viewModel.onBuiltInVoiceSelectedInCall(v)
                         },
+                        onSelectVoiceEngine = { useFish -> viewModel.setLiveVoiceEngine(useFish) },
                         onPreviewVoice = { viewModel.previewVoice(it) },
                         onSelectAudioRoute = { viewModel.setAudioRouteMode(it) },
-                        onToggleFishAudioCall = { viewModel.toggleFishAudioCallMode() },
                         onToggleFishCallSpeak = { viewModel.toggleFishCallSpeak() },
                         onShareCameraBitmap = { viewModel.shareCameraFrameInLiveCall(it) },
+                        onSendLiveCameraFrame = { viewModel.sendLiveVideoFrame(it) },
+                        onClearLiveCameraFrame = { viewModel.clearLiveCameraFrame() },
                         onStartScreenCast = { code, data -> viewModel.startScreenCast(context, code, data) },
                         onStopScreenCast = { viewModel.stopScreenCast(context) },
                         onOpenCallHistory = { navigateTo(AppDestination.CALL_HISTORY) },
@@ -449,7 +464,6 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         onToggleMicAndAutoSend = { viewModel.toggleChatMicAndAutoSend() },
                         onCancelMic = { viewModel.cancelChatMicRecording() },
                         onPlayTts = { k, t -> viewModel.toggleSpeakText(k, t, expressive = false) },
-                        onOpenSettings = { navigateTo(AppDestination.SETTINGS) },
                         onBackHome = goHome
                     )
 
@@ -551,10 +565,19 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         onBackHome = goHome
                     )
 
-                    AppDestination.SETTINGS -> SettingsScreen(
-                        profile = profile,
-                        localPrefs = localPrefs,
-                        onBack = { currentDestination = if (previousDestination == AppDestination.SETTINGS) AppDestination.HOME else previousDestination },
+                    AppDestination.SETTINGS -> {
+                        val remPct = aiPoolSnapshot.totalRemainingPercent
+                        val usedPct = aiPoolSnapshot.totalUsedPercent
+                        val summary = if (remPct != null && usedPct != null) {
+                            "AI API Keys ($remPct% left · $usedPct% used)"
+                        } else {
+                            "AI API Keys (${aiPoolSnapshot.totalUsedToday} calls · ${aiPoolSnapshot.readySourcesCount}/${aiPoolSnapshot.totalEnabledSources} ready)"
+                        }
+                        SettingsScreen(
+                            profile = profile,
+                            localPrefs = localPrefs,
+                            aiQuotaSummary = summary,
+                            onBack = { currentDestination = if (previousDestination == AppDestination.SETTINGS) AppDestination.HOME else previousDestination },
                         onSave = { level, goal, voice ->
                             viewModel.updatePreferences(level, goal, voice)
                         },
@@ -569,13 +592,14 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         onOpenLevelCheck = { navigateTo(AppDestination.LEVEL_CHECK) },
                         onOpenCallHistory = { navigateTo(AppDestination.CALL_HISTORY) },
                         onOpenSpeakerVoices = { navigateTo(AppDestination.SPEAKERS) },
-                        onSignOut = {
-                            viewModel.stopSpeech()
-                            viewModel.stopScreenCast(context)
-                            viewModel.endLiveVoiceCall(saveSummary = false)
-                            signOut(credentialManager = credentialManager, scope = scope)
-                        }
-                    )
+                            onSignOut = {
+                                viewModel.stopSpeech()
+                                viewModel.stopScreenCast(context)
+                                viewModel.endLiveVoiceCall(saveSummary = false)
+                                signOut(credentialManager = credentialManager, scope = scope)
+                            }
+                        )
+                    }
 
                     AppDestination.VOICE_AUDIO -> VoiceAudioSettingsScreen(
                         currentConfig = localPrefs.fishAudio,
@@ -633,6 +657,19 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         onBack = { currentDestination = AppDestination.SETTINGS }
                     )
                 }
+            }
+        }
+
+        // During Live Call, show snackbars at the top so the red End Call button is ALWAYS unobstructed
+        if (currentDestination == AppDestination.VOICE) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing.exclude(WindowInsets.ime))
+                    .padding(top = 56.dp, start = 12.dp, end = 12.dp),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                SnackbarHost(snackbarHostState)
             }
         }
     }

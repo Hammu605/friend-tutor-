@@ -18,6 +18,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -33,14 +34,20 @@ import androidx.compose.ui.unit.dp
 import com.example.data.AVAILABLE_VOICES
 
 /**
- * Clean 2-voice selector: 1 Female (Kore) + 1 Male (Puck).
+ * Clean Voice Picker sheet with BOTH:
+ * - Voice Engine switch (Built-in vs Fish.audio API) — swaps seamlessly inside the SAME chat
+ * - Built-in voice choice: 1 Female (Kore) + 1 Male (Puck)
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VoicePickerSheet(
     selectedVoice: String,
+    useFishAudioCall: Boolean = false,
+    fishAudioAvailable: Boolean = false,
+    showEngineSwitch: Boolean = false,
     playingTtsKey: String?,
     loadingTtsKey: String?,
+    onSelectVoiceEngine: ((Boolean) -> Unit)? = null,
     onSelectVoice: (String) -> Unit,
     onPreviewVoice: (String) -> Unit,
     onDismiss: () -> Unit
@@ -53,18 +60,64 @@ fun VoicePickerSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "Choose Tutor Voice",
+                text = "Tutor Voice & Engine",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold
             )
+
+            if (showEngineSwitch && onSelectVoiceEngine != null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Voice Engine (Same Chat — No Restart)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = !useFishAudioCall,
+                                onClick = {
+                                    onSelectVoiceEngine(false)
+                                    onDismiss()
+                                },
+                                label = { Text("Built-in Live", maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("voice_sheet_engine_builtin")
+                            )
+                            FilterChip(
+                                selected = useFishAudioCall,
+                                onClick = {
+                                    onSelectVoiceEngine(true)
+                                    onDismiss()
+                                },
+                                label = {
+                                    Text(
+                                        if (fishAudioAvailable) "Fish.audio" else "Fish.audio (Add Key)",
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                modifier = Modifier.testTag("voice_sheet_engine_fish")
+                            )
+                        }
+                    }
+                }
+            }
+
             Text(
-                text = "1 Female and 1 Male built-in voice. Use Voice & Audio in Settings to switch to Fish.audio.",
+                text = "Built-in Voices (1 Female · 1 Male). Switching keeps your current chat.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             AVAILABLE_VOICES.forEach { voice ->
-                val isSelected = voice.name == selectedVoice
+                val isSelected = !useFishAudioCall && voice.name == selectedVoice
                 val previewKey = "preview_${voice.name}"
                 val isPlaying = playingTtsKey == previewKey
                 val isLoading = loadingTtsKey == previewKey

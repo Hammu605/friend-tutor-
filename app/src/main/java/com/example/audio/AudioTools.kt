@@ -31,10 +31,26 @@ class TtsAudioPlayer(private val context: Context) {
     private val _playingKey = MutableStateFlow<String?>(null)
     val playingKey: StateFlow<String?> = _playingKey.asStateFlow()
 
-    suspend fun playAudio(key: String, bytes: ByteArray, mimeType: String?, speed: Float = 1.0f) {
+    @Volatile
+    private var activeFinishCallback: (() -> Unit)? = null
+
+    @Volatile
+    var useCallAudioRouting: Boolean = false
+
+    suspend fun playAudio(
+        key: String,
+        bytes: ByteArray,
+        mimeType: String?,
+        speed: Float = 1.0f,
+        onFinished: (() -> Unit)? = null
+    ) {
         stop()
-        if (bytes.isEmpty()) return
+        if (bytes.isEmpty()) {
+            onFinished?.invoke()
+            return
+        }
         _playingKey.value = key
+        activeFinishCallback = onFinished
         val safeSpeed = speed.coerceIn(0.6f, 1.75f)
 
         val isWav = (bytes.size >= 4 &&
@@ -67,17 +83,20 @@ class TtsAudioPlayer(private val context: Context) {
                         val mp = MediaPlayer().apply {
                             setAudioAttributes(
                                 AudioAttributes.Builder()
-                                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                                    .setUsage(
+                                        if (useCallAudioRouting) AudioAttributes.USAGE_VOICE_COMMUNICATION
+                                        else AudioAttributes.USAGE_MEDIA
+                                    )
                                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                                     .build()
                             )
                             setDataSource(out.absolutePath)
                             setOnCompletionListener {
-                                if (_playingKey.value == key) stop()
+                                if (_playingKey.value == key) finishNaturally()
                             }
                             setOnErrorListener { _, what, extra ->
                                 Log.e(TAG, "MediaPlayer error: what=$what extra=$extra")
-                                if (_playingKey.value == key) stop()
+                                if (_playingKey.value == key) finishNaturally()
                                 true
                             }
                             prepare()
@@ -98,7 +117,10 @@ class TtsAudioPlayer(private val context: Context) {
                     val track = AudioTrack.Builder()
                         .setAudioAttributes(
                             AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setUsage(
+                                    if (useCallAudioRouting) AudioAttributes.USAGE_VOICE_COMMUNICATION
+                                    else AudioAttributes.USAGE_MEDIA
+                                )
                                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                                 .build()
                         )
@@ -118,7 +140,7 @@ class TtsAudioPlayer(private val context: Context) {
                     track.setNotificationMarkerPosition(bytes.size / 2)
                     track.setPlaybackPositionUpdateListener(object : AudioTrack.OnPlaybackPositionUpdateListener {
                         override fun onMarkerReached(t: AudioTrack?) {
-                            if (_playingKey.value == key) stop()
+                            if (_playingKey.value == key) finishNaturally()
                         }
                         override fun onPeriodicNotification(t: AudioTrack?) = Unit
                     })
@@ -127,9 +149,16 @@ class TtsAudioPlayer(private val context: Context) {
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to play Gemini TTS audio", e)
-                stop()
+                finishNaturally()
             }
         }
+    }
+
+    private fun finishNaturally() {
+        val cb = activeFinishCallback
+        activeFinishCallback = null
+        stop()
+        cb?.invoke()
     }
 
     /** Adjusts playback speed immediately even while audio is actively playing. */
@@ -162,6 +191,7 @@ class TtsAudioPlayer(private val context: Context) {
     }
 
     fun stop() {
+        activeFinishCallback = null
         runCatching { mediaPlayer?.stop() }
         runCatching { mediaPlayer?.release() }
         mediaPlayer = null
@@ -187,30 +217,48 @@ class VoiceClipRecorder(private val context: Context) {
 
     fun isRecording(): Boolean = recorder != null
 
-    fun startRecording(): Result<Unit> = runCatching {
+    fun startRecording(useCallAudioSource: Boolean = false): Result<Unit> = runCatching {
         stopAndDiscard()
         val file = File.createTempFile("voice_clip_", ".m4a", context.cacheDir)
         currentFile = file
-        val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            MediaRecorder(context)
+        val sources = if (useCallAudioSource) {
+            listOf(MediaRecorder.AudioSource.VOICE_COMMUNICATION, MediaRecorder.AudioSource.MIC)
         } else {
-            @Suppress("DEPRECATION")
-            MediaRecorder()
+            listOf(MediaRecorder.AudioSource.MIC)
         }
-        rec.apply {
-            setAudioSource(MediaRecorder.AudioSource.MIC)
-            setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            setAudioChannels(1)
-            setAudioEncodingBitRate(48000)
-            setAudioSamplingRate(16000)
-            setMaxFileSize(MAX_AUDIO_BYTES.toLong())
-            setOutputFile(file.absolutePath)
-            prepare()
-            start()
+        var lastError: Exception? = null
+        for (audioSource in sources) {
+            val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                MediaRecorder(context)
+            } else {
+                @Suppress("DEPRECATION")
+                MediaRecorder()
+            }
+            try {
+                rec.apply {
+                    setAudioSource(audioSource)
+                    setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                    setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                    setAudioChannels(1)
+                    setAudioEncodingBitRate(48000)
+                    setAudioSamplingRate(16000)
+                    setMaxFileSize(MAX_AUDIO_BYTES.toLong())
+                    setOutputFile(file.absolutePath)
+                    prepare()
+                    start()
+                }
+                recorder = rec
+                startedAtMs = System.currentTimeMillis()
+                return@runCatching
+            } catch (e: Exception) {
+                lastError = e
+                Log.w(TAG, "MediaRecorder failed with audioSource=$audioSource", e)
+                runCatching { rec.release() }
+            }
         }
-        recorder = rec
-        startedAtMs = System.currentTimeMillis()
+        runCatching { file.delete() }
+        currentFile = null
+        throw lastError ?: IllegalStateException("Microphone unavailable.")
     }
 
     fun currentAmplitudeNormalized(): Float {

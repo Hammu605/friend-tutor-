@@ -123,7 +123,14 @@ data class TutorScenario(
     val subtitle: String,
     val promptContext: String,
     val starterMessage: String,
-)
+    val starterMessages: List<String> = listOf(starterMessage),
+) {
+    fun pickRandomStarter(exclude: String? = null): String {
+        val pool = starterMessages.ifEmpty { listOf(starterMessage) }
+        val candidates = if (pool.size > 1 && exclude != null) pool.filterNot { it == exclude } else pool
+        return candidates.random()
+    }
+}
 
 data class VoiceOption(
     val name: String,

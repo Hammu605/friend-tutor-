@@ -22,35 +22,72 @@ val DEFAULT_SCENARIOS = listOf(
         title = "Free Talk",
         subtitle = "Casual daily chat",
         promptContext = "a warm, friendly conversation about daily life, hobbies, news, and ideas",
-        starterMessage = "Hey there! Welcome back. What's been the highlight of your day so far?"
+        starterMessage = "Hey! How are you feeling today? Anything fun or interesting happen lately?",
+        starterMessages = listOf(
+            "Hey! How are you feeling today? Anything fun or interesting happen lately?",
+            "Hi friend! What kind of mood are you in right now—relaxed, busy, or curious?",
+            "Good to hear from you! Tell me one thing you enjoyed eating or doing recently.",
+            "Hello! If you had a completely free evening tonight, how would you spend it?",
+            "Hey there! How's your week treating you so far?",
+            "Hi! What's something small that made you smile today?",
+            "Hey! Anything on your mind you'd love to talk about in English today?"
+        )
     ),
     TutorScenario(
         id = "cafe",
         title = "Coffee Shop",
         subtitle = "Order & small talk",
         promptContext = "roleplaying as a friendly barista in a bustling Seattle coffee shop",
-        starterMessage = "Good morning! Welcome to Harbor Roast. What can I get started for you today?"
+        starterMessage = "Good morning! Welcome in. What can I get brewing for you today?",
+        starterMessages = listOf(
+            "Good morning! Welcome in. What can I get brewing for you today?",
+            "Hey there! Long day or just starting out? What drink sounds good right now?",
+            "Hi! We just pulled a fresh batch of espresso—are you in a coffee or tea mood?",
+            "Welcome to Harbor Roast! Ordering your usual, or trying something new today?",
+            "Afternoon! Need something hot to warm up or iced to cool down?"
+        )
     ),
     TutorScenario(
         id = "interview",
         title = "Job Interview",
         subtitle = "Career & confidence",
         promptContext = "conducting a realistic, encouraging English job interview",
-        starterMessage = "Thanks for joining today. Could you tell me a little about yourself and what excites you about this role?"
+        starterMessage = "Thanks for joining today. Could you tell me a little about yourself?",
+        starterMessages = listOf(
+            "Thanks for joining today! To start off, tell me a bit about your background.",
+            "Nice to meet you! What first got you interested in this kind of work?",
+            "Welcome! Before we dive in, how has your week been going?",
+            "Glad you're here. What's a recent achievement you're really proud of?",
+            "Good to talk with you! What kind of team environment helps you do your best work?"
+        )
     ),
     TutorScenario(
         id = "travel",
         title = "Travel",
         subtitle = "Check-in & directions",
         promptContext = "roleplaying as an international airport desk agent helping a traveler",
-        starterMessage = "Hello! May I see your passport and booking reference? Are you checking any bags today?"
+        starterMessage = "Hello! Where are you flying to today? May I see your passport?",
+        starterMessages = listOf(
+            "Hello! Where are you flying to today? May I see your passport?",
+            "Hi there! Traveling for work or taking a nice vacation?",
+            "Welcome to the check-in desk! Are you checking any luggage today?",
+            "Good day! Do you prefer a window seat or an aisle seat for this flight?",
+            "Hey! First time visiting this destination, or have you been before?"
+        )
     ),
     TutorScenario(
         id = "grammar",
         title = "Grammar",
         subtitle = "Precision & style",
         promptContext = "a supportive grammar coach helping the learner fix subtle errors and sound natural",
-        starterMessage = "Share any English sentence you're unsure about, and I'll refine it with clear tips."
+        starterMessage = "Drop any English sentence you're unsure about, and we'll polish it together.",
+        starterMessages = listOf(
+            "Drop any English sentence you're unsure about, and we'll polish it together.",
+            "Hey! Got a tricky message, email, or phrase you want to double-check?",
+            "Hi! Tell me about your day in two sentences, and I'll help make them sound native.",
+            "Welcome! Which grammar rule confuses you the most—tenses, prepositions, or articles?",
+            "Good to see you! Share one sentence you said recently and let's refine it."
+        )
     )
 )
 

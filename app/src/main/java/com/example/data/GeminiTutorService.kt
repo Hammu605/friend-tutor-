@@ -505,6 +505,82 @@ class GeminiTutorService(
         )
     }
 
+    private val fastLiveTurnSchema = Schema.obj(
+        properties = mapOf(
+            "userText" to Schema.string(description = "Exact spoken English words heard in the audio clip, or empty string if only silence/noise."),
+            "reply" to Schema.string(description = "Warm natural spoken English tutor reply in 1-2 short sentences with a friendly follow-up question, or empty string if userText is empty.")
+        )
+    )
+
+    private fun buildFastLiveTurnModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = fastLiveTurnSchema
+                maxOutputTokens = 512
+                thinkingConfig = thinkingConfig { thinkingLevel = level }
+            }
+        )
+
+    private val primaryFastLiveTurnModel by lazy {
+        buildFastLiveTurnModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL)
+    }
+
+    private val fallbackFastLiveTurnModel by lazy {
+        buildFastLiveTurnModel("gemini-4-hydrogen", ThinkingLevel.LOW)
+    }
+
+    /**
+     * Single fast round-trip for Fish.audio Live Call: transcribes user audio, optionally reads
+     * the live camera frame, and generates the tutor's next short spoken reply all at once.
+     */
+    suspend fun replyToLiveAudioTurn(
+        audioBytes: ByteArray,
+        audioMimeType: String,
+        cameraJpegBytes: ByteArray?,
+        recentHistory: String?,
+        scenario: TutorScenario,
+        level: String
+    ): Pair<String, String> {
+        val instruction = buildString {
+            append("You are LinguaSpark, a warm human-like English voice tutor in a live phone call.\n")
+            append("Scenario: ${scenario.title} — ${scenario.promptContext}. Learner CEFR level: $level.\n")
+            if (!recentHistory.isNullOrBlank()) {
+                append("Recent conversation:\n$recentHistory\n")
+            }
+            if (cameraJpegBytes != null && cameraJpegBytes.isNotEmpty()) {
+                append("A live frame from the learner's camera is attached; refer to what you see if relevant.\n")
+            }
+            append(
+                "Listen to the learner's audio clip. Return strictly JSON with keys \"userText\" (exact words heard, or empty string if silence/background noise) " +
+                    "and \"reply\" (natural 1-2 short spoken sentences continuing the chat, or empty string if silence)."
+            )
+        }
+        val prompt = content {
+            part(InlineDataPart(audioBytes, audioMimeType))
+            if (cameraJpegBytes != null && cameraJpegBytes.isNotEmpty()) {
+                part(InlineDataPart(cameraJpegBytes, "image/jpeg"))
+            }
+            text(instruction)
+        }
+        val jsonString = executeWithApiPool(
+            promptText = instruction,
+            expectJson = true,
+            audioBytes = audioBytes,
+            audioMimeType = audioMimeType,
+            builtInCall = {
+                val response = runWithFallback(primaryFastLiveTurnModel, fallbackFastLiveTurnModel) { model ->
+                    model.generateContent(prompt)
+                }
+                response.text.orEmpty().trim()
+            }
+        )
+        if (jsonString.isBlank()) return "" to ""
+        val json = JSONObject(jsonString)
+        return json.optString("userText").trim() to json.optString("reply").trim()
+    }
+
     // --- 4. Punjabi Translation & Instant Word Dictionary ---
 
     suspend fun translateToPunjabi(text: String): String {
@@ -860,9 +936,15 @@ class GeminiTutorService(
     suspend fun connectLiveTutorSession(
         voiceName: String,
         scenario: TutorScenario,
-        level: String
+        level: String,
+        priorContext: String? = null
     ): LiveSession {
         val safeVoice = if (AVAILABLE_VOICES.any { it.name == voiceName }) voiceName else "Kore"
+        val contextSection = if (!priorContext.isNullOrBlank()) {
+            "\nContinue seamlessly from this ongoing conversation without starting over or re-greeting:\n$priorContext\n"
+        } else {
+            ""
+        }
         val liveModel = Firebase.ai.liveModel(
             modelName = "gemini-4-live",
             generationConfig = liveGenerationConfig {
@@ -873,12 +955,14 @@ class GeminiTutorService(
             },
             systemInstruction = content {
                 text(
-                    "You are LinguaSpark, a warm, real-time English voice tutor. " +
+                    "You are LinguaSpark, a warm, real-time English voice tutor talking like a friendly human. " +
                         "Scenario: ${scenario.title} — ${scenario.promptContext}. " +
                         "If the learner switches topics naturally, follow their topic right away. " +
+                        "Vary your greetings and questions every time—never repeat the exact same opening line. " +
                         "Learner CEFR level: $level. " +
                         "Speak clearly at a natural learner-friendly pace in short conversational turns (1 to 3 sentences). " +
-                        "Gently model better phrasing if the learner makes an error, then ask an encouraging follow-up question."
+                        "Gently model better phrasing if the learner makes an error, then ask an encouraging follow-up question." +
+                        contextSection
                 )
             }
         )

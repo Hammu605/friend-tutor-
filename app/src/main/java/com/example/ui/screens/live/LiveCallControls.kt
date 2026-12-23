@@ -15,15 +15,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Hearing
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -35,13 +35,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.example.audio.AudioRouteMode
 import com.example.audio.AudioRouteStatus
 import com.example.ui.LiveConnectionState
 
 /**
- * Phone-call dock with Ear Mode, Speaker, Camera Share, Screen/Image Share, Voice Picker,
- * and (in Fish.audio call mode) a dedicated Tap-to-Speak turn button.
+ * Clean, identical 4-button dock for BOTH Built-in Live AND Fish.audio calls:
+ * [Audio Output Picker] · [Camera] · [Screen] · [Voice]
+ * Right above the unobstructed Start / End Call button.
  */
 @Composable
 fun LiveCallControls(
@@ -50,55 +50,56 @@ fun LiveCallControls(
     preferredVoice: String,
     useFishAudioCall: Boolean,
     isScreenSharing: Boolean,
-    isFishCallRecording: Boolean,
-    isFishCallProcessing: Boolean,
-    onSelectAudioRoute: (AudioRouteMode) -> Unit,
-    onShareCameraFrame: () -> Unit,
+    isCameraSharing: Boolean,
+    onOpenAudioOutputPicker: () -> Unit,
+    onToggleLiveCamera: () -> Unit,
     onToggleScreenShare: () -> Unit,
     onOpenVoicePicker: () -> Unit,
-    onToggleFishCallSpeak: () -> Unit,
     onStartCall: () -> Unit,
     onEndCall: () -> Unit
 ) {
     val isActive = liveState == LiveConnectionState.LIVE || liveState == LiveConnectionState.CONNECTING
+
+    val audioIcon = when {
+        audioRouteStatus.headphonesConnected && !audioRouteStatus.isSpeakerOn -> Icons.Rounded.Headphones
+        audioRouteStatus.isSpeakerOn -> Icons.AutoMirrored.Rounded.VolumeUp
+        else -> Icons.Rounded.Hearing
+    }
+    val audioLabel = when {
+        audioRouteStatus.headphonesConnected && !audioRouteStatus.isSpeakerOn -> "Headphones"
+        audioRouteStatus.isSpeakerOn -> "Speaker"
+        else -> "Ear Mode"
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Real phone-call + Gemini-style Camera & full-screen Cast row (no extra button above End Call)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
             CallActionCircle(
-                icon = Icons.Rounded.Hearing,
-                label = "Ear Mode",
-                active = !audioRouteStatus.isSpeakerOn && !audioRouteStatus.headphonesConnected,
-                activeColor = MaterialTheme.colorScheme.secondary,
-                testTag = "live_route_earpiece",
-                onClick = { onSelectAudioRoute(AudioRouteMode.EARPIECE) }
+                icon = audioIcon,
+                label = audioLabel,
+                active = audioRouteStatus.isSpeakerOn || audioRouteStatus.headphonesConnected,
+                activeColor = if (audioRouteStatus.headphonesConnected && !audioRouteStatus.isSpeakerOn) {
+                    MaterialTheme.colorScheme.secondary
+                } else {
+                    MaterialTheme.colorScheme.primary
+                },
+                testTag = "live_open_audio_picker",
+                onClick = onOpenAudioOutputPicker
             )
             CallActionCircle(
-                icon = Icons.AutoMirrored.Rounded.VolumeUp,
-                label = "Speaker",
-                active = audioRouteStatus.isSpeakerOn,
-                activeColor = MaterialTheme.colorScheme.primary,
-                testTag = "live_route_speaker",
-                onClick = {
-                    val next = if (audioRouteStatus.isSpeakerOn) AudioRouteMode.EARPIECE else AudioRouteMode.SPEAKER
-                    onSelectAudioRoute(next)
-                }
-            )
-            CallActionCircle(
-                icon = Icons.Rounded.PhotoCamera,
-                label = "Camera",
-                active = false,
-                activeColor = MaterialTheme.colorScheme.tertiary,
+                icon = if (isCameraSharing) Icons.Rounded.Videocam else Icons.Rounded.PhotoCamera,
+                label = if (isCameraSharing) "Cam ON" else "Camera",
+                active = isCameraSharing,
+                activeColor = Color(0xFF0EA5E9),
                 testTag = "live_share_camera",
-                onClick = onShareCameraFrame
+                onClick = onToggleLiveCamera
             )
             CallActionCircle(
                 icon = if (isScreenSharing) Icons.Rounded.Stop else Icons.Rounded.ScreenShare,
@@ -108,29 +109,14 @@ fun LiveCallControls(
                 testTag = "live_share_screen",
                 onClick = onToggleScreenShare
             )
-            if (isActive && useFishAudioCall) {
-                CallActionCircle(
-                    icon = if (isFishCallRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                    label = when {
-                        isFishCallProcessing -> "Thinking"
-                        isFishCallRecording -> "Send"
-                        else -> "Speak"
-                    },
-                    active = isFishCallRecording,
-                    activeColor = Color(0xFFEA580C),
-                    testTag = "live_fish_speak_button",
-                    onClick = { if (!isFishCallProcessing) onToggleFishCallSpeak() }
-                )
-            } else {
-                CallActionCircle(
-                    icon = Icons.Rounded.RecordVoiceOver,
-                    label = preferredVoice,
-                    active = false,
-                    activeColor = MaterialTheme.colorScheme.secondary,
-                    testTag = "live_open_voice_picker",
-                    onClick = onOpenVoicePicker
-                )
-            }
+            CallActionCircle(
+                icon = Icons.Rounded.RecordVoiceOver,
+                label = if (useFishAudioCall) "Fish" else preferredVoice,
+                active = useFishAudioCall,
+                activeColor = MaterialTheme.colorScheme.secondary,
+                testTag = "live_open_voice_picker",
+                onClick = onOpenVoicePicker
+            )
         }
 
         if (isActive) {
@@ -165,10 +151,7 @@ fun LiveCallControls(
             ) {
                 Icon(Icons.Rounded.Call, contentDescription = null, modifier = Modifier.size(22.dp))
                 Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    if (useFishAudioCall) "Start Fish.audio Call" else "Start Live Call",
-                    style = MaterialTheme.typography.titleMedium
-                )
+                Text("Start Live Call", style = MaterialTheme.typography.titleMedium)
             }
         }
     }
@@ -192,7 +175,7 @@ private fun CallActionCircle(
             shape = CircleShape,
             color = if (active) activeColor else Color.Black.copy(alpha = 0.50f),
             modifier = Modifier
-                .size(50.dp)
+                .size(52.dp)
                 .testTag(testTag)
         ) {
             Box(contentAlignment = Alignment.Center) {
@@ -200,7 +183,7 @@ private fun CallActionCircle(
                     imageVector = icon,
                     contentDescription = label,
                     tint = Color.White,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(23.dp)
                 )
             }
         }

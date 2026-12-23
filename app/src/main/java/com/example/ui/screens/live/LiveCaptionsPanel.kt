@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -52,6 +53,8 @@ fun LiveCaptionsPanel(
     onTranslateLine: (LiveTranscriptLine) -> Unit,
     onToggleTranslateAll: () -> Unit,
     onSendLiveNote: (String) -> Unit,
+    isCameraSharing: Boolean = false,
+    onFlipCamera: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
@@ -65,10 +68,10 @@ fun LiveCaptionsPanel(
 
     Surface(
         shape = RoundedCornerShape(24.dp),
-        color = Color.Black.copy(alpha = 0.62f),
+        color = Color.Black.copy(alpha = if (isCameraSharing) 0.34f else 0.62f),
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(24.dp))
+            .border(1.dp, Color.White.copy(alpha = if (isCameraSharing) 0.28f else 0.20f), RoundedCornerShape(24.dp))
     ) {
         Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
             Row(
@@ -82,31 +85,46 @@ fun LiveCaptionsPanel(
                     color = Color.White,
                     fontWeight = FontWeight.SemiBold
                 )
-                TextButton(
-                    onClick = onToggleTranslateAll,
-                    enabled = liveLines.isNotEmpty() && !isTranslatingLive,
-                    modifier = Modifier.testTag("live_translate_all_button")
-                ) {
-                    if (isTranslatingLive) {
-                        CircularProgressIndicator(
-                            color = Color.White,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Translate,
-                            contentDescription = "Translate full conversation to Punjabi",
-                            tint = MaterialTheme.colorScheme.tertiaryContainer,
-                            modifier = Modifier.size(16.dp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (isCameraSharing) {
+                        IconButton(
+                            onClick = onFlipCamera,
+                            modifier = Modifier.testTag("live_camera_flip_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Cameraswitch,
+                                contentDescription = "Switch front or back camera",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    TextButton(
+                        onClick = onToggleTranslateAll,
+                        enabled = liveLines.isNotEmpty() && !isTranslatingLive,
+                        modifier = Modifier.testTag("live_translate_all_button")
+                    ) {
+                        if (isTranslatingLive) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Translate,
+                                contentDescription = "Translate full conversation to Punjabi",
+                                tint = MaterialTheme.colorScheme.tertiaryContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (liveFullPunjabi != null) "Hide ਪੰਜਾਬੀ" else "ਪੰਜਾਬੀ All",
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            style = MaterialTheme.typography.labelMedium
                         )
                     }
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = if (liveFullPunjabi != null) "Hide ਪੰਜਾਬੀ" else "ਪੰਜਾਬੀ All",
-                        color = MaterialTheme.colorScheme.tertiaryContainer,
-                        style = MaterialTheme.typography.labelMedium
-                    )
                 }
             }
 
