@@ -10,6 +10,7 @@ import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.sqrt
@@ -123,9 +124,21 @@ class BargeInDetector {
     }
 
     fun stop() {
-        monitorJob?.cancel()
+        val job = monitorJob
         monitorJob = null
+        job?.cancel()
         releaseHardware()
+    }
+
+    suspend fun stopAndAwait() {
+        val job = monitorJob
+        monitorJob = null
+        if (job != null) {
+            releaseHardware()
+            runCatching { job.cancelAndJoin() }
+        } else {
+            releaseHardware()
+        }
     }
 
     private fun releaseHardware() {

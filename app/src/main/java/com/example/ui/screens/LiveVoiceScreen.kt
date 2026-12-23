@@ -42,6 +42,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +61,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.audio.AudioRouteMode
 import com.example.audio.AudioRouteStatus
@@ -100,6 +104,8 @@ fun LiveVoiceScreen(
     liveLines: List<LiveTranscriptLine>,
     liveFullPunjabi: String?,
     isTranslatingLive: Boolean,
+    isLiveNoteReplying: Boolean = false,
+    liveInlineError: String? = null,
     playingTtsKey: String?,
     loadingTtsKey: String?,
     onSelectScenario: (TutorScenario) -> Unit,
@@ -137,7 +143,17 @@ fun LiveVoiceScreen(
         onBackHome()
     }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(Unit) { onRefreshAudioDevices() }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                onRefreshAudioDevices()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var showVoicePicker by remember { mutableStateOf(false) }
     var showAudioPicker by remember { mutableStateOf(false) }
     var isCameraSharing by remember { mutableStateOf(false) }
@@ -281,6 +297,8 @@ fun LiveVoiceScreen(
                 liveLines = liveLines,
                 liveFullPunjabi = liveFullPunjabi,
                 isTranslatingLive = isTranslatingLive,
+                isReplying = isLiveNoteReplying || isFishCallProcessing,
+                inlineError = liveInlineError,
                 onTranslateLine = onTranslateLine,
                 onToggleTranslateAll = onToggleTranslateAll,
                 onSendLiveNote = onSendLiveNote,

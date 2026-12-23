@@ -54,6 +54,7 @@ class ExternalAiClient {
         prompt: String,
         systemInstruction: String? = null,
         expectJson: Boolean = false,
+        history: List<Pair<String, String>> = emptyList(),
         imageBitmap: Bitmap? = null,
         audioBytes: ByteArray? = null,
         audioMimeType: String? = null
@@ -71,20 +72,94 @@ class ExternalAiClient {
                 prompt = prompt,
                 systemInstruction = systemInstruction,
                 expectJson = expectJson,
+                history = history,
                 imageBitmap = imageBitmap,
                 audioBytes = audioBytes,
                 audioMimeType = audioMimeType
             )
-            AiProvider.OPENROUTER, AiProvider.GROQ, AiProvider.OPENAI_COMPAT -> callOpenAiCompatible(
+            AiProvider.OPENROUTER, AiProvider.OPENAI, AiProvider.GROQ, AiProvider.OPENAI_COMPAT -> callOpenAiCompatible(
                 baseUrl = base,
                 apiKey = key,
                 model = model,
                 prompt = prompt,
                 systemInstruction = systemInstruction,
                 expectJson = expectJson,
+                history = history,
                 imageBitmap = imageBitmap,
                 isOpenRouter = entry.provider == AiProvider.OPENROUTER
             )
+        }
+    }
+
+    suspend fun listModels(entry: AiApiKeyEntry): List<String> = withContext(Dispatchers.IO) {
+        val key = entry.apiKey.trim()
+        require(key.isNotEmpty()) { "Enter your API key first." }
+        val base = validateSecureBaseUrl(entry.baseUrl)
+        when (entry.provider) {
+            AiProvider.GEMINI -> {
+                val conn = (URL("$base/v1beta/models").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 12_000
+                    readTimeout = 15_000
+                    setRequestProperty("x-goog-api-key", key)
+                    setRequestProperty("Accept", "application/json")
+                }
+                try {
+                    val code = conn.responseCode
+                    val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                        ?.bufferedReader()?.readText().orEmpty()
+                    if (code !in 200..299) {
+                        throw ExternalAiException(code, isQuotaHttp(code, body), "HTTP $code: ${extractErrorMsg(body)}")
+                    }
+                    val arr = JSONObject(body).optJSONArray("models") ?: return@withContext emptyList()
+                    buildList {
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.optJSONObject(i) ?: continue
+                            val methods = obj.optJSONArray("supportedGenerationMethods")
+                            val supportsGenerate = if (methods == null) {
+                                true
+                            } else {
+                                (0 until methods.length()).any { methods.optString(it) == "generateContent" }
+                            }
+                            if (!supportsGenerate) continue
+                            val id = obj.optString("name").removePrefix("models/").trim()
+                            if (id.isNotEmpty()) add(id)
+                        }
+                    }.distinct().sorted()
+                } finally {
+                    conn.disconnect()
+                }
+            }
+            AiProvider.OPENROUTER, AiProvider.OPENAI, AiProvider.GROQ, AiProvider.OPENAI_COMPAT -> {
+                val modelsUrl = if (base.endsWith("/models")) base else "$base/models"
+                val conn = (URL(modelsUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 12_000
+                    readTimeout = 15_000
+                    setRequestProperty("Authorization", "Bearer $key")
+                    setRequestProperty("Accept", "application/json")
+                    if (entry.provider == AiProvider.OPENROUTER) {
+                        setRequestProperty("X-Title", "LinguaSpark English Tutor")
+                    }
+                }
+                try {
+                    val code = conn.responseCode
+                    val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                        ?.bufferedReader()?.readText().orEmpty()
+                    if (code !in 200..299) {
+                        throw ExternalAiException(code, isQuotaHttp(code, body), "HTTP $code: ${extractErrorMsg(body)}")
+                    }
+                    val arr = JSONObject(body).optJSONArray("data") ?: return@withContext emptyList()
+                    buildList {
+                        for (i in 0 until arr.length()) {
+                            val id = arr.optJSONObject(i)?.optString("id")?.trim().orEmpty()
+                            if (id.isNotEmpty()) add(id)
+                        }
+                    }.distinct().sorted()
+                } finally {
+                    conn.disconnect()
+                }
+            }
         }
     }
 
@@ -145,12 +220,23 @@ class ExternalAiClient {
         prompt: String,
         systemInstruction: String?,
         expectJson: Boolean,
+        history: List<Pair<String, String>>,
         imageBitmap: Bitmap?,
         audioBytes: ByteArray?,
         audioMimeType: String?
     ): String {
         val cleanModel = model.removePrefix("models/")
         val url = URL("$baseUrl/v1beta/models/$cleanModel:generateContent")
+        val contents = JSONArray()
+        for ((rawRole, text) in history.takeLast(14)) {
+            if (text.isBlank()) continue
+            val role = if (rawRole == "model" || rawRole == "assistant") "model" else "user"
+            contents.put(
+                JSONObject()
+                    .put("role", role)
+                    .put("parts", JSONArray().put(JSONObject().put("text", text)))
+            )
+        }
         val parts = JSONArray()
         if (imageBitmap != null) {
             val jpeg = bitmapToJpeg(imageBitmap, 1024)
@@ -174,57 +260,88 @@ class ExternalAiClient {
             )
         }
         parts.put(JSONObject().put("text", prompt))
+        contents.put(JSONObject().put("role", "user").put("parts", parts))
 
-        val payload = JSONObject().apply {
-            put("contents", JSONArray().put(JSONObject().put("parts", parts)))
+        fun buildPayload(includeThinkingConfig: Boolean): JSONObject = JSONObject().apply {
+            put("contents", contents)
             if (!systemInstruction.isNullOrBlank()) {
                 put(
                     "systemInstruction",
                     JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction)))
                 )
             }
+            val genConfig = JSONObject()
             if (expectJson) {
-                put("generationConfig", JSONObject().put("responseMimeType", "application/json"))
+                genConfig.put("responseMimeType", "application/json")
+            }
+            if (includeThinkingConfig) {
+                val lowerModel = cleanModel.lowercase()
+                val thinkingObj = when {
+                    lowerModel.contains("gemini-3") || lowerModel.contains("gemini-4") ->
+                        JSONObject().put("thinkingLevel", "MINIMAL")
+                    lowerModel.contains("gemini-2.5") ->
+                        JSONObject().put("thinkingBudget", 0)
+                    else -> null
+                }
+                if (thinkingObj != null) {
+                    genConfig.put("thinkingConfig", thinkingObj)
+                }
+            }
+            if (genConfig.length() > 0) {
+                put("generationConfig", genConfig)
             }
         }
 
-        val conn = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            doOutput = true
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("x-goog-api-key", apiKey)
-        }
-        try {
-            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-            val code = conn.responseCode
-            val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
-                ?.bufferedReader()?.readText().orEmpty()
-            if (code !in 200..299) {
-                throw ExternalAiException(
-                    httpCode = code,
-                    isQuotaError = isQuotaHttp(code, body),
-                    message = "Gemini API HTTP $code: ${extractErrorMsg(body)}"
-                )
+        fun executeOnce(payload: JSONObject): Pair<Int, String> {
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("x-goog-api-key", apiKey)
             }
-            val root = JSONObject(body)
-            val candidates = root.optJSONArray("candidates") ?: throw ExternalAiException(500, false, "No candidates returned")
-            val contentParts = candidates.optJSONObject(0)
-                ?.optJSONObject("content")
-                ?.optJSONArray("parts")
-            val text = buildString {
-                if (contentParts != null) {
-                    for (i in 0 until contentParts.length()) {
-                        append(contentParts.optJSONObject(i)?.optString("text").orEmpty())
-                    }
-                }
-            }.trim()
-            if (text.isEmpty()) throw ExternalAiException(500, false, "Empty response from Gemini API.")
-            return if (expectJson) stripCodeFences(text) else text
-        } finally {
-            conn.disconnect()
+            return try {
+                conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                    ?.bufferedReader()?.readText().orEmpty()
+                code to body
+            } finally {
+                conn.disconnect()
+            }
         }
+
+        var (code, body) = executeOnce(buildPayload(includeThinkingConfig = true))
+        if (code == 400) {
+            val lower = body.lowercase()
+            if ("thinking" in lower || "budget" in lower || "level" in lower) {
+                val retry = executeOnce(buildPayload(includeThinkingConfig = false))
+                code = retry.first
+                body = retry.second
+            }
+        }
+        if (code !in 200..299) {
+            throw ExternalAiException(
+                httpCode = code,
+                isQuotaError = isQuotaHttp(code, body),
+                message = "Gemini API HTTP $code: ${extractErrorMsg(body)}"
+            )
+        }
+        val root = JSONObject(body)
+        val candidates = root.optJSONArray("candidates") ?: throw ExternalAiException(500, false, "No candidates returned")
+        val contentParts = candidates.optJSONObject(0)
+            ?.optJSONObject("content")
+            ?.optJSONArray("parts")
+        val text = buildString {
+            if (contentParts != null) {
+                for (i in 0 until contentParts.length()) {
+                    append(contentParts.optJSONObject(i)?.optString("text").orEmpty())
+                }
+            }
+        }.trim()
+        if (text.isEmpty()) throw ExternalAiException(500, false, "Empty response from Gemini API.")
+        return if (expectJson) stripCodeFences(text) else text
     }
 
     private fun callOpenAiCompatible(
@@ -234,6 +351,7 @@ class ExternalAiClient {
         prompt: String,
         systemInstruction: String?,
         expectJson: Boolean,
+        history: List<Pair<String, String>>,
         imageBitmap: Bitmap?,
         isOpenRouter: Boolean
     ): String {
@@ -241,6 +359,11 @@ class ExternalAiClient {
         val messages = JSONArray()
         if (!systemInstruction.isNullOrBlank()) {
             messages.put(JSONObject().put("role", "system").put("content", systemInstruction))
+        }
+        for ((rawRole, text) in history.takeLast(14)) {
+            if (text.isBlank()) continue
+            val role = if (rawRole == "model" || rawRole == "assistant") "assistant" else "user"
+            messages.put(JSONObject().put("role", role).put("content", text))
         }
         if (imageBitmap != null) {
             val b64 = Base64.encodeToString(bitmapToJpeg(imageBitmap, 1024), Base64.NO_WRAP)

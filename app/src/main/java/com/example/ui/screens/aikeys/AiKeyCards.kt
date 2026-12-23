@@ -18,6 +18,7 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -61,7 +62,7 @@ fun BuiltInAiCard(
 ) {
     val usedPct = builtIn.usedPercent
     val remPct = builtIn.remainingPercent
-    val cooldownLabel = if (builtIn.status == ApiKeyStatus.QUOTA_HIT) {
+    val cooldownLabel = if (builtIn.status == ApiKeyStatus.QUOTA_HIT || builtIn.status == ApiKeyStatus.ERROR) {
         formatCooldownRemaining(builtIn.exhaustedUntilMs)
     } else null
 
@@ -168,6 +169,7 @@ fun ExternalAiKeyCard(
     onToggleEnabled: (Boolean) -> Unit,
     onTestKey: () -> Unit,
     onCheckCredits: () -> Unit,
+    onEdit: () -> Unit,
     onResetQuota: () -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
@@ -177,7 +179,7 @@ fun ExternalAiKeyCard(
     var showRaw by remember(entry.id) { mutableStateOf(false) }
     val usedPct = entry.usedPercent
     val remPct = entry.remainingPercent
-    val cooldownLabel = if (entry.status == ApiKeyStatus.QUOTA_HIT) {
+    val cooldownLabel = if (entry.status == ApiKeyStatus.QUOTA_HIT || entry.status == ApiKeyStatus.ERROR) {
         formatCooldownRemaining(entry.exhaustedUntilMs)
     } else null
 
@@ -311,6 +313,12 @@ fun ExternalAiKeyCard(
                 }
                 TextButton(onClick = onResetQuota) {
                     Text("Reset Status", maxLines = 1, softWrap = false)
+                }
+                IconButton(
+                    onClick = onEdit,
+                    modifier = Modifier.testTag("ai_key_edit_${entry.id}")
+                ) {
+                    Icon(Icons.Rounded.Edit, contentDescription = "Edit key")
                 }
                 if (canMoveUp) {
                     IconButton(onClick = onMoveUp) {

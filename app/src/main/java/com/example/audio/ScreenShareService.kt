@@ -1,5 +1,6 @@
 package com.example.audio
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Notification
@@ -9,6 +10,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -21,6 +23,7 @@ import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
@@ -36,6 +39,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -65,11 +69,13 @@ class ScreenShareService : Service() {
     private var windowManager: WindowManager? = null
     private var floatingOverlayView: View? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var captureThread: HandlerThread? = null
+    private var captureHandler: Handler? = null
     private var lastFrameSentAtMs = 0L
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
-            stopSharingInternal()
+            mainHandler.post { stopSharingInternal() }
         }
     }
 
@@ -78,6 +84,23 @@ class ScreenShareService : Service() {
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    }
+
+    private fun ensureCaptureHandler(): Handler {
+        val existing = captureHandler
+        if (existing != null && captureThread?.isAlive == true) return existing
+        val thread = HandlerThread("ScreenShareCapture").apply { start() }
+        val handler = Handler(thread.looper)
+        captureThread = thread
+        captureHandler = handler
+        return handler
+    }
+
+    private fun quitCaptureThread() {
+        val thread = captureThread
+        captureHandler = null
+        captureThread = null
+        runCatching { thread?.quitSafely() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -135,11 +158,25 @@ class ScreenShareService : Service() {
             .build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
+            val hasMic = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            val desiredType = if (hasMic) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            )
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            }
+            try {
+                startForeground(NOTIFICATION_ID, notification, desiredType)
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Falling back to MEDIA_PROJECTION-only foreground service type", e)
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                )
+            }
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
                 NOTIFICATION_ID,
@@ -306,7 +343,8 @@ class ScreenShareService : Service() {
             val projection = mgr.getMediaProjection(resultCode, resultData)
                 ?: throw IllegalStateException("MediaProjection returned null")
             mediaProjection = projection
-            projection.registerCallback(projectionCallback, mainHandler)
+            val bgHandler = ensureCaptureHandler()
+            projection.registerCallback(projectionCallback, bgHandler)
 
             val metrics = DisplayMetrics()
             val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -352,7 +390,7 @@ class ScreenShareService : Service() {
                 } finally {
                     image.close()
                 }
-            }, mainHandler)
+            }, bgHandler)
 
             virtualDisplay = projection.createVirtualDisplay(
                 "LinguaSparkScreenCast",
@@ -362,7 +400,7 @@ class ScreenShareService : Service() {
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                 reader.surface,
                 null,
-                mainHandler
+                bgHandler
             )
             _isSharing.value = true
         }.onFailure {
@@ -381,6 +419,7 @@ class ScreenShareService : Service() {
         runCatching { mediaProjection?.unregisterCallback(projectionCallback) }
         runCatching { mediaProjection?.stop() }
         mediaProjection = null
+        quitCaptureThread()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -407,6 +446,7 @@ class ScreenShareService : Service() {
         runCatching { imageReader?.close() }
         runCatching { mediaProjection?.unregisterCallback(projectionCallback) }
         runCatching { mediaProjection?.stop() }
+        quitCaptureThread()
         super.onDestroy()
     }
 

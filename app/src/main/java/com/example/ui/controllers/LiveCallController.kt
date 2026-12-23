@@ -131,12 +131,19 @@ class LiveCallController(
     private val _isFishCallProcessing = MutableStateFlow(false)
     val isFishCallProcessing: StateFlow<Boolean> = _isFishCallProcessing.asStateFlow()
 
+    private val _isLiveNoteReplying = MutableStateFlow(false)
+    val isLiveNoteReplying: StateFlow<Boolean> = _isLiveNoteReplying.asStateFlow()
+
+    private val _liveInlineError = MutableStateFlow<String?>(null)
+    val liveInlineError: StateFlow<String?> = _liveInlineError.asStateFlow()
+
     private var liveSession: LiveSession? = null
     private var liveTimerJob: Job? = null
     private var liveConnectJob: Job? = null
     private var fishCallJob: Job? = null
     private var fishVadJob: Job? = null
     private var fishStartJob: Job? = null
+    private var fishListenStartJob: Job? = null
     private var liveNoteJob: Job? = null
     private var lastLiveStarter: String? = null
     private val bargeInDetector = BargeInDetector()
@@ -148,6 +155,9 @@ class LiveCallController(
 
     @Volatile
     private var latestCameraFrameAtMs: Long = 0L
+
+    @Volatile
+    private var latestScreenFrameBytes: ByteArray? = null
 
     init {
         scope.launch {
@@ -181,7 +191,10 @@ class LiveCallController(
         latestCameraFrameAtMs = 0L
     }
 
-    private fun freshCameraFrameOrNull(): ByteArray? {
+    private fun freshVisualFrameOrNull(): ByteArray? {
+        if (ScreenShareService.isSharing.value) {
+            latestScreenFrameBytes?.let { return it }
+        }
         val bytes = latestCameraFrameBytes ?: return null
         return if (System.currentTimeMillis() - latestCameraFrameAtMs <= CAMERA_FRAME_FRESH_MS) bytes else null
     }
@@ -261,7 +274,7 @@ class LiveCallController(
     }
 
     private fun buildRecentContextSummary(): String? {
-        val recent = _liveLines.value.takeLast(14)
+        val recent = _liveLines.value.filterNot { it.isSystemNote }.takeLast(14)
         if (recent.isEmpty()) return null
         return recent.joinToString("\n") { (if (it.fromUser) "Learner: " else "Tutor: ") + it.text }.take(2600)
     }
@@ -307,7 +320,15 @@ class LiveCallController(
     fun sendLiveVideoFrame(jpegBytes: ByteArray) {
         latestCameraFrameBytes = jpegBytes
         latestCameraFrameAtMs = System.currentTimeMillis()
+        dispatchVideoFrameToLiveSession(jpegBytes)
+    }
 
+    private fun sendScreenShareFrame(jpegBytes: ByteArray) {
+        latestScreenFrameBytes = jpegBytes
+        dispatchVideoFrameToLiveSession(jpegBytes)
+    }
+
+    private fun dispatchVideoFrameToLiveSession(jpegBytes: ByteArray) {
         val session = liveSession ?: return
         if (_liveState.value != LiveConnectionState.LIVE || _useFishAudioCall.value) return
         if (!isSendingVideoFrame.compareAndSet(false, true)) return
@@ -322,22 +343,36 @@ class LiveCallController(
 
     fun startScreenCast(context: Context, resultCode: Int, data: Intent) {
         ScreenShareService.onFrameCaptured = { jpegBytes ->
-            sendLiveVideoFrame(jpegBytes)
+            sendScreenShareFrame(jpegBytes)
         }
         ScreenShareService.onOverlayStopRequested = {
+            latestScreenFrameBytes = null
             _liveLines.update {
-                it + LiveTranscriptLine(UUID.randomUUID().toString(), true, "Screen sharing stopped", isFinal = true)
+                it + LiveTranscriptLine(
+                    id = UUID.randomUUID().toString(),
+                    fromUser = true,
+                    text = "Screen sharing stopped",
+                    isFinal = true,
+                    isSystemNote = true
+                )
             }
         }
         ScreenShareService.start(context, resultCode, data)
         _liveLines.update {
-            it + LiveTranscriptLine(UUID.randomUUID().toString(), true, "Live screen sharing started", isFinal = true)
+            it + LiveTranscriptLine(
+                id = UUID.randomUUID().toString(),
+                fromUser = true,
+                text = "Live screen sharing started",
+                isFinal = true,
+                isSystemNote = true
+            )
         }
     }
 
     fun stopScreenCast(context: Context) {
         ScreenShareService.onFrameCaptured = null
         ScreenShareService.onOverlayStopRequested = null
+        latestScreenFrameBytes = null
         ScreenShareService.stop(context)
     }
 
@@ -369,6 +404,8 @@ class LiveCallController(
         callAudioRouter.startCallRouting(prefsProvider().audioRouteMode)
 
         _liveError.value = null
+        _liveInlineError.value = null
+        _isLiveNoteReplying.value = false
         _liveSeconds.value = 0
         _liveFullPunjabi.value = null
         _liveLines.value = emptyList()
@@ -576,21 +613,26 @@ class LiveCallController(
     }
 
     private fun startFishAutoListen() {
-        bargeInDetector.stop()
         if (_liveState.value != LiveConnectionState.LIVE || !_useFishAudioCall.value) return
         if (_isFishCallProcessing.value || _isFishCallRecording.value) return
         fishVadJob?.cancel()
-        voiceRecorder.startRecording(useCallAudioSource = true)
-            .onSuccess {
-                _isFishCallRecording.value = true
-                _liveActivityStatus.value = "Live"
-                launchFishVadMonitor()
-            }
-            .onFailure {
-                Log.w(TAG, "Fish auto-listen mic failed", it)
-                _isFishCallRecording.value = false
-                emitEvent(it.message ?: "Microphone unavailable.")
-            }
+        fishListenStartJob?.cancel()
+        fishListenStartJob = scope.launch {
+            bargeInDetector.stopAndAwait()
+            if (_liveState.value != LiveConnectionState.LIVE || !_useFishAudioCall.value) return@launch
+            if (_isFishCallProcessing.value || _isFishCallRecording.value) return@launch
+            voiceRecorder.startRecording(useCallAudioSource = true)
+                .onSuccess {
+                    _isFishCallRecording.value = true
+                    _liveActivityStatus.value = "Live"
+                    launchFishVadMonitor()
+                }
+                .onFailure {
+                    Log.w(TAG, "Fish auto-listen mic failed", it)
+                    _isFishCallRecording.value = false
+                    _liveInlineError.value = it.message ?: "Microphone unavailable."
+                }
+        }
     }
 
     private fun launchFishVadMonitor() {
@@ -657,7 +699,7 @@ class LiveCallController(
                     val (userText, replyText) = aiService.replyToLiveAudioTurn(
                         audioBytes = bytes,
                         audioMimeType = mime,
-                        cameraJpegBytes = freshCameraFrameOrNull(),
+                        cameraJpegBytes = freshVisualFrameOrNull(),
                         recentHistory = buildRecentContextSummary(),
                         scenario = _liveScenario.value,
                         level = levelProvider()
@@ -704,19 +746,20 @@ class LiveCallController(
             if (appendUserLine) {
                 _liveLines.update { it + LiveTranscriptLine(UUID.randomUUID().toString(), true, userText, isFinal = true) }
             }
-            val history = _liveLines.value.dropLast(1).map {
+            val history = _liveLines.value.dropLast(1).filterNot { it.isSystemNote }.map {
                 content(if (it.fromUser) "user" else "model") { text(it.text) }
             }
             val reply = aiService.sendTutorChatTurn(history, userText, _liveScenario.value, levelProvider())
             if (_liveState.value != LiveConnectionState.LIVE || !_useFishAudioCall.value) return
             val replyLine = LiveTranscriptLine(UUID.randomUUID().toString(), false, reply.reply, isFinal = true)
             _liveLines.update { it + replyLine }
+            _liveInlineError.value = null
             _isFishCallProcessing.value = false
             speakInFishCallMode(key = "fish_call_${replyLine.id}", text = reply.reply)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            emitEvent(e.localizedMessage?.take(90) ?: "Gemini reply failed.")
+            _liveInlineError.value = e.localizedMessage?.take(120) ?: "Gemini reply failed."
         } finally {
             _isFishCallProcessing.value = false
         }
@@ -734,6 +777,8 @@ class LiveCallController(
 
     private fun cancelFishLoops() {
         bargeInDetector.stop()
+        fishListenStartJob?.cancel()
+        fishListenStartJob = null
         fishStartJob?.cancel()
         fishStartJob = null
         fishVadJob?.cancel()
@@ -782,6 +827,7 @@ class LiveCallController(
     fun sendLiveTextNote(rawText: String) {
         val text = rawText.trim()
         if (text.isEmpty()) return
+        _liveInlineError.value = null
         if (_useFishAudioCall.value && _liveState.value == LiveConnectionState.LIVE) {
             cancelFishLoops()
             speechController.stop()
@@ -790,20 +836,42 @@ class LiveCallController(
             }
             return
         }
+
+        val activeSession = liveSession
+        if (activeSession != null && _liveState.value == LiveConnectionState.LIVE && !_useFishAudioCall.value) {
+            _liveLines.update { it + LiveTranscriptLine(UUID.randomUUID().toString(), true, text, isFinal = true) }
+            liveNoteJob?.cancel()
+            liveNoteJob = scope.launch {
+                _isLiveNoteReplying.value = true
+                try {
+                    activeSession.send(text)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _liveInlineError.value = e.localizedMessage?.take(120) ?: "Could not send message to live tutor."
+                } finally {
+                    _isLiveNoteReplying.value = false
+                }
+            }
+            return
+        }
+
         _liveLines.update { it + LiveTranscriptLine(UUID.randomUUID().toString(), true, text, isFinal = true) }
         liveNoteJob?.cancel()
         liveNoteJob = scope.launch {
+            _isLiveNoteReplying.value = true
             try {
-                val history = _liveLines.value.dropLast(1).map {
+                val history = _liveLines.value.dropLast(1).filterNot { it.isSystemNote }.map {
                     content(if (it.fromUser) "user" else "model") { text(it.text) }
                 }
                 val reply = aiService.sendTutorChatTurn(history, text, _liveScenario.value, levelProvider())
-                if (_liveState.value != LiveConnectionState.LIVE) return@launch
                 _liveLines.update { it + LiveTranscriptLine(UUID.randomUUID().toString(), false, reply.reply, isFinal = true) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                emitEvent(e.localizedMessage ?: "Could not update live transcript.")
+                _liveInlineError.value = e.localizedMessage?.take(120) ?: "Could not get tutor reply."
+            } finally {
+                _isLiveNoteReplying.value = false
             }
         }
     }
@@ -830,7 +898,8 @@ class LiveCallController(
             _liveFullPunjabi.value = null
             return
         }
-        val text = _liveLines.value.joinToString("\n") { (if (it.fromUser) "You: " else "Tutor: ") + it.text }
+        val text = _liveLines.value.filterNot { it.isSystemNote }
+            .joinToString("\n") { (if (it.fromUser) "You: " else "Tutor: ") + it.text }
         if (text.isBlank()) return
         scope.launch {
             _isTranslatingLive.value = true
@@ -839,7 +908,7 @@ class LiveCallController(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                emitEvent(e.localizedMessage ?: "Translation failed.")
+                _liveInlineError.value = e.localizedMessage?.take(120) ?: "Translation failed."
             } finally {
                 _isTranslatingLive.value = false
             }
@@ -849,15 +918,18 @@ class LiveCallController(
     fun endLiveVoiceCall(saveSummary: Boolean = true) {
         val elapsed = _liveSeconds.value
         val scenarioTitle = _liveScenario.value.title
-        val linesSnapshot = _liveLines.value
+        val linesSnapshot = _liveLines.value.filterNot { it.isSystemNote }
         val engineLabel = if (_useFishAudioCall.value) "Fish.audio" else "Built-in Live"
         val transcriptText = linesSnapshot.joinToString("\n") { (if (it.fromUser) "You: " else "Tutor: ") + it.text }.take(3900)
 
         liveSessionGeneration.incrementAndGet()
         cancelFishLoops()
         clearLiveCameraFrame()
+        latestScreenFrameBytes = null
         liveNoteJob?.cancel()
         liveNoteJob = null
+        _isLiveNoteReplying.value = false
+        _liveInlineError.value = null
         speechController.stop()
         speechController.setCallAudioRouting(false)
         ScreenShareService.onFrameCaptured = null

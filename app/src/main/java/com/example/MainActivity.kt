@@ -233,6 +233,10 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
     val aiPoolSnapshot by viewModel.aiPoolSnapshot.collectAsStateWithLifecycle()
     val testingAiKeyId by viewModel.testingAiKeyId.collectAsStateWithLifecycle()
     val aiKeyStatusMessage by viewModel.aiKeyStatusMessage.collectAsStateWithLifecycle()
+    val loadedAiModels by viewModel.loadedAiModels.collectAsStateWithLifecycle()
+    val isLoadingAiModels by viewModel.isLoadingAiModels.collectAsStateWithLifecycle()
+    val isTestingAiDraft by viewModel.isTestingAiDraft.collectAsStateWithLifecycle()
+    val aiModelsStatus by viewModel.aiModelsStatus.collectAsStateWithLifecycle()
     val savedSpeakerSamples by viewModel.savedSpeakerSamples.collectAsStateWithLifecycle()
     val playingSpeakerSampleId by viewModel.playingSpeakerSampleId.collectAsStateWithLifecycle()
     val wordLookupState by viewModel.wordLookupState.collectAsStateWithLifecycle()
@@ -257,6 +261,8 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
     val useFishAudioCall by viewModel.useFishAudioCall.collectAsStateWithLifecycle()
     val isFishCallRecording by viewModel.isFishCallRecording.collectAsStateWithLifecycle()
     val isFishCallProcessing by viewModel.isFishCallProcessing.collectAsStateWithLifecycle()
+    val isLiveNoteReplying by viewModel.isLiveNoteReplying.collectAsStateWithLifecycle()
+    val liveInlineError by viewModel.liveInlineError.collectAsStateWithLifecycle()
 
     val selectedPhotoBitmap by viewModel.selectedPhotoBitmap.collectAsStateWithLifecycle()
     val photoAnalysisState by viewModel.photoAnalysisState.collectAsStateWithLifecycle()
@@ -386,7 +392,8 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                                 source = "daily"
                             )
                         },
-                        onDeleteSession = { viewModel.deleteSession(it) }
+                        onDeleteSession = { viewModel.deleteSession(it) },
+                        onOpenSettings = { navigateTo(AppDestination.SETTINGS) }
                     )
 
                     AppDestination.VOICE -> LiveVoiceScreen(
@@ -408,6 +415,8 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         liveLines = liveLines,
                         liveFullPunjabi = liveFullPunjabi,
                         isTranslatingLive = isTranslatingLive,
+                        isLiveNoteReplying = isLiveNoteReplying,
+                        liveInlineError = liveInlineError,
                         playingTtsKey = playingTtsKey,
                         loadingTtsKey = loadingTtsKey,
                         onSelectScenario = { viewModel.selectLiveScenario(it) },
@@ -464,6 +473,7 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         onToggleMicAndAutoSend = { viewModel.toggleChatMicAndAutoSend() },
                         onCancelMic = { viewModel.cancelChatMicRecording() },
                         onPlayTts = { k, t -> viewModel.toggleSpeakText(k, t, expressive = false) },
+                        onOpenSettings = { navigateTo(AppDestination.SETTINGS) },
                         onBackHome = goHome
                     )
 
@@ -644,6 +654,13 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         snapshot = aiPoolSnapshot,
                         testingKeyId = testingAiKeyId,
                         testStatusMessage = aiKeyStatusMessage,
+                        loadedModels = loadedAiModels,
+                        isLoadingModels = isLoadingAiModels,
+                        isTestingDraft = isTestingAiDraft,
+                        modelsStatus = aiModelsStatus,
+                        onLoadModels = { viewModel.loadAiModels(it) },
+                        onTestDraft = { viewModel.testAiKeyDraft(it) },
+                        onClearModels = { viewModel.clearLoadedAiModels() },
                         onToggleAutoRotate = { viewModel.setAiAutoRotate(it) },
                         onToggleBuiltInEnabled = { viewModel.setBuiltInAiEnabled(it) },
                         onResetBuiltInQuota = { viewModel.resetBuiltInAiQuota() },

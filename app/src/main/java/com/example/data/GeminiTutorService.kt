@@ -30,8 +30,8 @@ import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
 private const val TAG = "GeminiTutorService"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val PRIMARY_TIMEOUT_MS = 12_000L
+private const val FALLBACK_TIMEOUT_MS = 18_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -87,6 +87,7 @@ class GeminiTutorService(
         promptText: String,
         systemInstruction: String? = null,
         expectJson: Boolean = false,
+        history: List<Pair<String, String>> = emptyList(),
         imageBitmap: Bitmap? = null,
         audioBytes: ByteArray? = null,
         audioMimeType: String? = null,
@@ -123,6 +124,7 @@ class GeminiTutorService(
                     prompt = promptText,
                     systemInstruction = systemInstruction,
                     expectJson = expectJson,
+                    history = history,
                     imageBitmap = imageBitmap,
                     audioBytes = audioBytes,
                     audioMimeType = audioMimeType
@@ -174,6 +176,17 @@ class GeminiTutorService(
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
     }
 
+    private fun extractJsonObject(raw: String): String {
+        var s = raw.trim()
+        if (s.startsWith("```json", ignoreCase = true)) s = s.removePrefix(s.take(7))
+        else if (s.startsWith("```")) s = s.removePrefix("```")
+        if (s.endsWith("```")) s = s.removeSuffix("```")
+        s = s.trim()
+        val start = s.indexOf('{')
+        val end = s.lastIndexOf('}')
+        return if (start >= 0 && end > start) s.substring(start, end + 1) else s
+    }
+
     // --- 1. Multi-Turn Streaming English Chat Tutor ---
 
     private val chatReplySchema = Schema.obj(
@@ -208,11 +221,11 @@ class GeminiTutorService(
         )
 
     private val primaryChatModel by lazy {
-        buildChatModel("gemini-4-hydrogen", ThinkingLevel.LOW)
+        buildChatModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL)
     }
 
     private val fallbackChatModel by lazy {
-        buildChatModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL)
+        buildChatModel("gemini-4-hydrogen", ThinkingLevel.LOW)
     }
 
     suspend fun sendTutorChatTurn(
@@ -226,12 +239,22 @@ class GeminiTutorService(
             "Learner CEFR level: $level. Auto-detect any topic shift (interview, travel, cafe, grammar, etc.) seamlessly.\n" +
                 "Learner says: $userMessage"
 
+        val historyPairs = history.mapNotNull { item ->
+            val role = item.role?.lowercase()?.takeIf { it.isNotBlank() } ?: "user"
+            val text = item.parts
+                .mapNotNull { (it as? com.google.firebase.ai.type.TextPart)?.text }
+                .joinToString("\n")
+                .trim()
+            if (text.isBlank()) null else role to text
+        }
+
         val jsonString = executeWithApiPool(
             promptText = contextualPrompt +
                 "\nReturn strictly valid JSON with keys: \"reply\" (string, 1-3 warm sentences with follow-up question), " +
                 "\"correction\" (string or empty), \"naturalUpgrade\" (string or empty).",
             systemInstruction = "You are LinguaSpark, a warm, intelligent English tutor.",
             expectJson = true,
+            history = historyPairs,
             builtInCall = {
                 runWithFallback(primaryChatModel, fallbackChatModel) { model ->
                     val chat = model.startChat(history = history)
@@ -252,7 +275,7 @@ class GeminiTutorService(
             throw IllegalStateException("Tutor returned an empty response.")
         }
 
-        val json = JSONObject(jsonString)
+        val json = JSONObject(extractJsonObject(jsonString))
         val reply = json.optString("reply").trim()
         if (reply.isEmpty()) {
             throw IllegalStateException("Tutor response did not contain a reply.")
@@ -343,7 +366,7 @@ class GeminiTutorService(
             throw IllegalStateException("Photo analysis returned an empty response.")
         }
 
-        val json = JSONObject(jsonString)
+        val json = JSONObject(extractJsonObject(jsonString))
         val vocabArray = json.optJSONArray("vocabulary")
         val vocabItems = buildList {
             if (vocabArray != null) {
@@ -457,7 +480,7 @@ class GeminiTutorService(
             throw IllegalStateException("Audio transcription returned an empty response.")
         }
 
-        val json = JSONObject(jsonString)
+        val json = JSONObject(extractJsonObject(jsonString))
         return AudioCoachingResult(
             transcript = json.optString("transcript").trim().ifBlank { "(No clear English speech detected)" },
             fluencyScore = json.optInt("fluencyScore", 75).coerceIn(0, 100),
@@ -577,7 +600,7 @@ class GeminiTutorService(
             }
         )
         if (jsonString.isBlank()) return "" to ""
-        val json = JSONObject(jsonString)
+        val json = JSONObject(extractJsonObject(jsonString))
         return json.optString("userText").trim() to json.optString("reply").trim()
     }
 
@@ -642,7 +665,7 @@ class GeminiTutorService(
                 }
             }
         )
-        val json = JSONObject(jsonString)
+        val json = JSONObject(extractJsonObject(jsonString))
         return WordLookupResult(
             word = json.optString("word").trim().ifBlank { cleanWord },
             phonetic = json.optString("phonetic").trim(),
@@ -703,7 +726,7 @@ class GeminiTutorService(
                 }
             }
         )
-        val json = JSONObject(jsonString)
+        val json = JSONObject(extractJsonObject(jsonString))
         val arr = json.optJSONArray("lines")
         val lines = buildList {
             if (arr != null) {
@@ -738,7 +761,7 @@ class GeminiTutorService(
                 }
             }
         )
-        val json = JSONObject(jsonString)
+        val json = JSONObject(extractJsonObject(jsonString))
         val arr = json.optJSONArray("lines")
         val words = buildList {
             if (arr != null) {
@@ -838,7 +861,7 @@ class GeminiTutorService(
                 }
             }
         )
-        val json = JSONObject(jsonString)
+        val json = JSONObject(extractJsonObject(jsonString))
         val mistakesArr = json.optJSONArray("mistakes")
         val mistakes = buildList {
             if (mistakesArr != null) {

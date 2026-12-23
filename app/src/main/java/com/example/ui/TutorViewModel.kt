@@ -229,6 +229,10 @@ class TutorViewModel(
     val aiPoolSnapshot: StateFlow<AiPoolSnapshot> = settingsApiController.aiPoolSnapshot
     val testingAiKeyId: StateFlow<String?> = settingsApiController.testingAiKeyId
     val aiKeyStatusMessage: StateFlow<String?> = settingsApiController.aiKeyStatusMessage
+    val loadedAiModels: StateFlow<List<String>> = settingsApiController.loadedAiModels
+    val isLoadingAiModels: StateFlow<Boolean> = settingsApiController.isLoadingAiModels
+    val isTestingAiDraft: StateFlow<Boolean> = settingsApiController.isTestingAiDraft
+    val aiModelsStatus: StateFlow<String?> = settingsApiController.aiModelsStatus
     val fishVoices: StateFlow<List<FishVoiceModel>> = settingsApiController.fishVoices
     val isLoadingFishVoices: StateFlow<Boolean> = settingsApiController.isLoadingFishVoices
     val isTestingFishVoice: StateFlow<Boolean> = settingsApiController.isTestingFishVoice
@@ -254,6 +258,8 @@ class TutorViewModel(
     val useFishAudioCall: StateFlow<Boolean> = liveCallController.useFishAudioCall
     val isFishCallRecording: StateFlow<Boolean> = liveCallController.isFishCallRecording
     val isFishCallProcessing: StateFlow<Boolean> = liveCallController.isFishCallProcessing
+    val isLiveNoteReplying: StateFlow<Boolean> = liveCallController.isLiveNoteReplying
+    val liveInlineError: StateFlow<String?> = liveCallController.liveInlineError
 
     val chatMessages: StateFlow<List<ChatMessage>> = chatController.chatMessages
     val isChatSending: StateFlow<Boolean> = chatController.isChatSending
@@ -458,6 +464,9 @@ class TutorViewModel(
     fun toggleAiKeyEnabled(id: String, enabled: Boolean) = settingsApiController.toggleAiKeyEnabled(id, enabled)
     fun moveAiKey(id: String, moveUp: Boolean) = settingsApiController.moveAiKey(id, moveUp)
     fun resetAiKeyQuota(id: String) = settingsApiController.resetAiKeyQuota(id)
+    fun loadAiModels(entry: AiApiKeyEntry) = settingsApiController.loadAiModels(entry)
+    fun testAiKeyDraft(entry: AiApiKeyEntry) = settingsApiController.testAiKeyDraft(entry)
+    fun clearLoadedAiModels() = settingsApiController.clearLoadedAiModels()
     fun testAiKey(entry: AiApiKeyEntry) = settingsApiController.testAiKey(entry)
     fun checkOpenRouterCredits(entry: AiApiKeyEntry) = settingsApiController.checkOpenRouterCredits(entry)
 

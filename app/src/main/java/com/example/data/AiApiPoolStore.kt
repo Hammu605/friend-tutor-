@@ -26,8 +26,14 @@ enum class AiProvider(
     OPENROUTER(
         displayName = "OpenRouter",
         defaultBaseUrl = "https://openrouter.ai/api/v1",
-        defaultModel = "google/gemini-2.0-flash-exp:free",
+        defaultModel = "meta-llama/llama-3.3-70b-instruct:free",
         keyHint = "sk-or-v1-..."
+    ),
+    OPENAI(
+        displayName = "OpenAI",
+        defaultBaseUrl = "https://api.openai.com/v1",
+        defaultModel = "gpt-4o-mini",
+        keyHint = "sk-..."
     ),
     GROQ(
         displayName = "Groq",
@@ -116,10 +122,11 @@ data class AiApiKeyEntry(
     val isAvailableNow: Boolean
         get() {
             if (!enabled || apiKey.isBlank()) return false
-            if (status == ApiKeyStatus.QUOTA_HIT && System.currentTimeMillis() < exhaustedUntilMs) {
+            val now = System.currentTimeMillis()
+            if ((status == ApiKeyStatus.QUOTA_HIT || status == ApiKeyStatus.ERROR) && now < exhaustedUntilMs) {
                 return false
             }
-            if (dailyLimit > 0 && usedToday >= dailyLimit && System.currentTimeMillis() < exhaustedUntilMs) {
+            if (dailyLimit > 0 && usedToday >= dailyLimit && now < exhaustedUntilMs) {
                 return false
             }
             return true
@@ -157,7 +164,7 @@ data class BuiltInQuotaState(
         get() = usedPercent?.let { (100 - it).coerceIn(0, 100) }
 
     val isAvailableNow: Boolean
-        get() = enabled && !(status == ApiKeyStatus.QUOTA_HIT && System.currentTimeMillis() < exhaustedUntilMs)
+        get() = enabled && !((status == ApiKeyStatus.QUOTA_HIT || status == ApiKeyStatus.ERROR) && System.currentTimeMillis() < exhaustedUntilMs)
 }
 
 data class AiPoolSnapshot(
@@ -207,6 +214,7 @@ data class AiPoolSnapshot(
 fun todayKey(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
 private const val DEFAULT_QUOTA_COOLDOWN_MS = 60L * 60L * 1000L
+private const val ERROR_COOLDOWN_MS = 2L * 60L * 1000L
 
 /**
  * Device-local store tracking real API usage, real server-reported limits & reset timers
@@ -291,7 +299,7 @@ class AiApiPoolStore(context: Context) {
         var cur = b
         if (cur.lastResetDate != today) {
             cur = cur.copy(usedToday = 0, lastResetDate = today, status = ApiKeyStatus.READY, exhaustedUntilMs = 0L, lastError = null)
-        } else if (cur.status == ApiKeyStatus.QUOTA_HIT && now >= cur.exhaustedUntilMs) {
+        } else if ((cur.status == ApiKeyStatus.QUOTA_HIT || cur.status == ApiKeyStatus.ERROR) && now >= cur.exhaustedUntilMs) {
             cur = cur.copy(status = ApiKeyStatus.READY, exhaustedUntilMs = 0L, lastError = null)
         }
         return cur
@@ -307,7 +315,7 @@ class AiApiPoolStore(context: Context) {
                 exhaustedUntilMs = 0L,
                 lastError = null
             )
-        } else if (cur.status == ApiKeyStatus.QUOTA_HIT && now >= cur.exhaustedUntilMs && cur.enabled) {
+        } else if ((cur.status == ApiKeyStatus.QUOTA_HIT || cur.status == ApiKeyStatus.ERROR) && now >= cur.exhaustedUntilMs && cur.enabled) {
             cur = cur.copy(status = ApiKeyStatus.READY, exhaustedUntilMs = 0L, lastError = null)
         }
         if (!cur.enabled) cur = cur.copy(status = ApiKeyStatus.PAUSED)
@@ -435,6 +443,7 @@ class AiApiPoolStore(context: Context) {
         } else {
             cur.builtIn.copy(
                 status = ApiKeyStatus.ERROR,
+                exhaustedUntilMs = System.currentTimeMillis() + ERROR_COOLDOWN_MS,
                 lastError = errorMsg.take(220)
             )
         }
@@ -442,7 +451,7 @@ class AiApiPoolStore(context: Context) {
         val updated = cur.copy(
             builtIn = b,
             activeSourceLabel = nextLabel,
-            lastSwitchMessage = if (isQuota) "AI Studio limit hit → switched to $nextLabel" else null
+            lastSwitchMessage = if (isQuota) "AI Studio limit hit → switched to $nextLabel" else "AI Studio error (2m cooldown) → switched to $nextLabel"
         )
         _snapshot.value = updated
         persist(updated)
@@ -451,16 +460,24 @@ class AiApiPoolStore(context: Context) {
     @Synchronized
     fun addOrUpdateKey(entry: AiApiKeyEntry) {
         val cur = _snapshot.value
+        val existing = cur.keys.firstOrNull { it.id == entry.id }
         val clean = entry.copy(
             label = entry.label.trim().ifBlank { entry.provider.displayName },
             apiKey = entry.apiKey.trim(),
             baseUrl = entry.baseUrl.trim().trimEnd('/').ifBlank { entry.provider.defaultBaseUrl },
             model = entry.model.trim().ifBlank { entry.provider.defaultModel },
             dailyLimit = entry.dailyLimit.coerceIn(0, 100_000),
-            status = if (entry.enabled) ApiKeyStatus.READY else ApiKeyStatus.PAUSED
+            usedToday = existing?.usedToday ?: entry.usedToday,
+            totalUsed = existing?.totalUsed ?: entry.totalUsed,
+            lastResetDate = existing?.lastResetDate ?: entry.lastResetDate,
+            creditInfo = existing?.creditInfo ?: entry.creditInfo,
+            limitFromServer = existing?.limitFromServer ?: entry.limitFromServer,
+            exhaustedUntilMs = 0L,
+            lastError = null,
+            enabled = existing?.enabled ?: entry.enabled,
+            status = if (existing?.enabled ?: entry.enabled) ApiKeyStatus.READY else ApiKeyStatus.PAUSED
         )
-        val exists = cur.keys.any { it.id == clean.id }
-        val nextKeys = if (exists) cur.keys.map { if (it.id == clean.id) clean else it } else cur.keys + clean
+        val nextKeys = if (existing != null) cur.keys.map { if (it.id == clean.id) clean else it } else cur.keys + clean
         val updated = cur.copy(keys = nextKeys, activeSourceLabel = computeActiveLabel(cur.builtIn, nextKeys))
         _snapshot.value = updated
         persist(updated)
@@ -576,6 +593,7 @@ class AiApiPoolStore(context: Context) {
                 } else {
                     it.copy(
                         status = ApiKeyStatus.ERROR,
+                        exhaustedUntilMs = System.currentTimeMillis() + ERROR_COOLDOWN_MS,
                         lastError = errorMsg.take(220)
                     )
                 }
@@ -585,7 +603,7 @@ class AiApiPoolStore(context: Context) {
         val updated = cur.copy(
             keys = nextKeys,
             activeSourceLabel = nextLabel,
-            lastSwitchMessage = if (isQuota) "API limit hit → switched to $nextLabel" else null
+            lastSwitchMessage = if (isQuota) "API limit hit → switched to $nextLabel" else "Key error (2m cooldown) → switched to $nextLabel"
         )
         _snapshot.value = updated
         persist(updated)

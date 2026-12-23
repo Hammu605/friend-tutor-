@@ -53,6 +53,18 @@ class SettingsAndApiController(
     private val _aiKeyStatusMessage = MutableStateFlow<String?>(null)
     val aiKeyStatusMessage: StateFlow<String?> = _aiKeyStatusMessage.asStateFlow()
 
+    private val _loadedAiModels = MutableStateFlow<List<String>>(emptyList())
+    val loadedAiModels: StateFlow<List<String>> = _loadedAiModels.asStateFlow()
+
+    private val _isLoadingAiModels = MutableStateFlow(false)
+    val isLoadingAiModels: StateFlow<Boolean> = _isLoadingAiModels.asStateFlow()
+
+    private val _isTestingAiDraft = MutableStateFlow(false)
+    val isTestingAiDraft: StateFlow<Boolean> = _isTestingAiDraft.asStateFlow()
+
+    private val _aiModelsStatus = MutableStateFlow<String?>(null)
+    val aiModelsStatus: StateFlow<String?> = _aiModelsStatus.asStateFlow()
+
     fun loadFishVoices(apiKey: String, language: String) {
         scope.launch {
             _isLoadingFishVoices.value = true
@@ -104,6 +116,50 @@ class SettingsAndApiController(
     fun toggleAiKeyEnabled(id: String, enabled: Boolean) = apiPoolStore.toggleKeyEnabled(id, enabled)
     fun moveAiKey(id: String, moveUp: Boolean) = apiPoolStore.moveKey(id, moveUp)
     fun resetAiKeyQuota(id: String) = apiPoolStore.resetKeyQuota(id)
+
+    fun clearLoadedAiModels() {
+        _loadedAiModels.value = emptyList()
+        _aiModelsStatus.value = null
+    }
+
+    fun loadAiModels(entry: AiApiKeyEntry) {
+        scope.launch {
+            _isLoadingAiModels.value = true
+            _aiModelsStatus.value = "Loading models from ${entry.provider.displayName}..."
+            try {
+                val models = externalAiClient.listModels(entry)
+                _loadedAiModels.value = models
+                _aiModelsStatus.value = if (models.isEmpty()) {
+                    "No models returned by ${entry.provider.displayName}."
+                } else {
+                    "Loaded ${models.size} models. Tap one below!"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _aiModelsStatus.value = e.localizedMessage ?: "Could not load models."
+            } finally {
+                _isLoadingAiModels.value = false
+            }
+        }
+    }
+
+    fun testAiKeyDraft(entry: AiApiKeyEntry) {
+        scope.launch {
+            _isTestingAiDraft.value = true
+            _aiModelsStatus.value = "Testing ${entry.model.ifBlank { entry.provider.defaultModel }}..."
+            try {
+                val msg = externalAiClient.testConnection(entry)
+                _aiModelsStatus.value = msg
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _aiModelsStatus.value = e.localizedMessage ?: "API test failed."
+            } finally {
+                _isTestingAiDraft.value = false
+            }
+        }
+    }
 
     fun testAiKey(entry: AiApiKeyEntry) {
         scope.launch {

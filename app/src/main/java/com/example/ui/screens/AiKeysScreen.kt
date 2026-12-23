@@ -57,6 +57,13 @@ fun AiKeysScreen(
     snapshot: AiPoolSnapshot,
     testingKeyId: String?,
     testStatusMessage: String?,
+    loadedModels: List<String> = emptyList(),
+    isLoadingModels: Boolean = false,
+    isTestingDraft: Boolean = false,
+    modelsStatus: String? = null,
+    onLoadModels: (AiApiKeyEntry) -> Unit = {},
+    onTestDraft: (AiApiKeyEntry) -> Unit = {},
+    onClearModels: () -> Unit = {},
     onToggleAutoRotate: (Boolean) -> Unit,
     onToggleBuiltInEnabled: (Boolean) -> Unit,
     onResetBuiltInQuota: () -> Unit,
@@ -73,6 +80,7 @@ fun AiKeysScreen(
     BackHandler { onBack() }
 
     var showAddForm by remember { mutableStateOf(snapshot.keys.isEmpty()) }
+    var editingEntry by remember { mutableStateOf<AiApiKeyEntry?>(null) }
 
     Column(
         modifier = modifier
@@ -111,7 +119,15 @@ fun AiKeysScreen(
                         }
                     }
                     OutlinedButton(
-                        onClick = { showAddForm = !showAddForm },
+                        onClick = {
+                            if (showAddForm) {
+                                showAddForm = false
+                                editingEntry = null
+                            } else {
+                                editingEntry = null
+                                showAddForm = true
+                            }
+                        },
                         shape = RoundedCornerShape(50),
                         modifier = Modifier
                             .padding(end = 8.dp)
@@ -266,8 +282,21 @@ fun AiKeysScreen(
                 AnimatedVisibility(visible = showAddForm) {
                     AddAiKeyCard(
                         existingKeyCount = snapshot.keys.size,
+                        editingEntry = editingEntry,
+                        loadedModels = loadedModels,
+                        isLoadingModels = isLoadingModels,
+                        isTestingDraft = isTestingDraft,
+                        modelsStatus = modelsStatus,
+                        onLoadModels = onLoadModels,
+                        onTestDraft = onTestDraft,
+                        onClearModels = onClearModels,
+                        onCancelEdit = {
+                            editingEntry = null
+                            showAddForm = false
+                        },
                         onSaveKey = { entry ->
                             onAddKey(entry)
+                            editingEntry = null
                             showAddForm = false
                         }
                     )
@@ -308,10 +337,20 @@ fun AiKeysScreen(
                         onToggleEnabled = { onToggleKeyEnabled(entry.id, it) },
                         onTestKey = { onTestKey(entry) },
                         onCheckCredits = { onCheckOpenRouterCredits(entry) },
+                        onEdit = {
+                            editingEntry = entry
+                            showAddForm = true
+                        },
                         onResetQuota = { onResetKeyQuota(entry.id) },
                         onMoveUp = { onMoveKey(entry.id, true) },
                         onMoveDown = { onMoveKey(entry.id, false) },
-                        onDelete = { onDeleteKey(entry.id) }
+                        onDelete = {
+                            if (editingEntry?.id == entry.id) {
+                                editingEntry = null
+                                showAddForm = false
+                            }
+                            onDeleteKey(entry.id)
+                        }
                     )
                 }
             }
