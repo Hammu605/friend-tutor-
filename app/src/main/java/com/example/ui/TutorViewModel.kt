@@ -344,9 +344,16 @@ class TutorViewModel(
         liveCallController.onStyleModeChanged()
     }
 
-    fun setTranslationLanguage(language: String) {
-        settingsStore.setTranslationLanguage(language)
-        emitEvent("Translation language set to $language")
+    fun setPreferredLanguage(language: String) {
+        settingsStore.setPreferredLanguage(language)
+        val saved = settingsStore.preferences.value.preferredLanguage
+        emitEvent("Translation language set to $saved")
+    }
+
+    fun refreshWordLookupForLanguage(language: String) {
+        settingsStore.setPreferredLanguage(language)
+        val saved = settingsStore.preferences.value.preferredLanguage
+        chatController.refreshLastWordLookup(saved)
     }
 
     fun clearFriendMemory() {

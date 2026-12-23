@@ -89,6 +89,7 @@ fun ChatScreen(
     onSelectStyleMode: (TutorStyleMode) -> Unit = {},
     showSpeakerButtons: Boolean = true,
     showTranslateButtons: Boolean = true,
+    preferredLanguage: String = "Punjabi",
     playingTtsKey: String?,
     loadingTtsKey: String?,
     translatingChatId: String?,
@@ -296,7 +297,7 @@ fun ChatScreen(
                                 },
                                 label = {
                                     Text(
-                                        text = if (fullChatTranslation != null) "Hide ਪੰਜਾਬੀ" else "Translate All (ਪੰਜਾਬੀ)",
+                                        text = if (fullChatTranslation != null) "Hide $preferredLanguage" else "Translate All ($preferredLanguage)",
                                         maxLines = 1,
                                         softWrap = false,
                                         style = MaterialTheme.typography.labelMedium
@@ -327,7 +328,7 @@ fun ChatScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "ਪੂਰੀ ਚੈਟ (Punjabi)",
+                            text = "Full Chat ($preferredLanguage)",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onTertiaryContainer
@@ -383,7 +384,8 @@ fun ChatScreen(
                     onWordTap = { word -> onWordTap(word, msg.text) },
                     onSaveSentence = { onSaveSentence(msg) },
                     showSpeakerButtons = showSpeakerButtons,
-                    showTranslateButtons = showTranslateButtons
+                    showTranslateButtons = showTranslateButtons,
+                    preferredLanguage = preferredLanguage
                 )
             }
         }

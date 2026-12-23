@@ -60,7 +60,7 @@ import com.example.audio.AudioRouteMode
 import com.example.data.AVAILABLE_VOICES
 import com.example.data.CEFR_LEVELS
 import com.example.data.LocalTutorPreferences
-import com.example.data.TRANSLATION_LANGUAGES
+import com.example.data.SUPPORTED_LANGUAGES
 import com.example.data.TutorStyleMode
 import com.example.data.UserProfile
 
@@ -88,7 +88,7 @@ fun SettingsScreen(
     onSelectTtsSpeed: (Float) -> Unit,
     onSelectAudioRoute: (AudioRouteMode) -> Unit,
     onSelectStyleMode: (TutorStyleMode) -> Unit = {},
-    onSelectTranslationLanguage: (String) -> Unit = {},
+    onSelectPreferredLanguage: (String) -> Unit = {},
     onOpenAiKeys: () -> Unit,
     onOpenVoiceAudio: () -> Unit,
     onOpenLevelCheck: () -> Unit,
@@ -326,19 +326,79 @@ fun SettingsScreen(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
 
+                var showCustomLangInput by remember { mutableStateOf(false) }
+                var customLangDraft by remember(localPrefs.preferredLanguage) {
+                    mutableStateOf(
+                        if (SUPPORTED_LANGUAGES.any { it.equals(localPrefs.preferredLanguage, ignoreCase = true) }) {
+                            ""
+                        } else {
+                            localPrefs.preferredLanguage
+                        }
+                    )
+                }
+                val isCustomActive = SUPPORTED_LANGUAGES.none {
+                    it.equals(localPrefs.preferredLanguage, ignoreCase = true)
+                }
+
                 Text(
                     text = "Preferred Translation Language",
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TRANSLATION_LANGUAGES.forEach { lang ->
+                    SUPPORTED_LANGUAGES.forEach { lang ->
                         FilterChip(
-                            selected = localPrefs.translationLanguage == lang,
-                            onClick = { onSelectTranslationLanguage(lang) },
+                            selected = localPrefs.preferredLanguage.equals(lang, ignoreCase = true),
+                            onClick = {
+                                showCustomLangInput = false
+                                onSelectPreferredLanguage(lang)
+                            },
                             label = { Text(lang, maxLines = 1, softWrap = false) },
                             modifier = Modifier.testTag("settings_lang_${lang.lowercase()}")
                         )
+                    }
+                    FilterChip(
+                        selected = isCustomActive || showCustomLangInput,
+                        onClick = { showCustomLangInput = !showCustomLangInput },
+                        label = {
+                            Text(
+                                text = if (isCustomActive) "Custom: ${localPrefs.preferredLanguage}" else "+ Custom",
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.testTag("settings_lang_custom")
+                    )
+                }
+                if (showCustomLangInput) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = customLangDraft,
+                            onValueChange = { customLangDraft = it.take(40) },
+                            placeholder = { Text("e.g., Tamil, Italian, Bengali") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_lang_custom_input")
+                        )
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                val cleaned = customLangDraft.trim()
+                                if (cleaned.isNotEmpty()) {
+                                    onSelectPreferredLanguage(cleaned)
+                                    showCustomLangInput = false
+                                }
+                            },
+                            enabled = customLangDraft.isNotBlank(),
+                            modifier = Modifier.testTag("settings_lang_custom_apply")
+                        ) {
+                            Text("Apply")
+                        }
                     }
                 }
 

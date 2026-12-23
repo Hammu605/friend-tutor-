@@ -270,7 +270,7 @@ fun HomeScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Earpiece, speaker, or headset + Punjabi captions.",
+                            text = "Earpiece, speaker, or headset + translated captions.",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.85f)
                         )

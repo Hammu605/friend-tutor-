@@ -424,6 +424,7 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         liveLines = liveLines,
                         liveFullPunjabi = liveFullPunjabi,
                         isTranslatingLive = isTranslatingLive,
+                        preferredLanguage = localPrefs.preferredLanguage,
                         isLiveNoteReplying = isLiveNoteReplying,
                         liveInlineError = liveInlineError,
                         playingTtsKey = playingTtsKey,
@@ -481,6 +482,7 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         onSelectStyleMode = { viewModel.setTutorStyleMode(it) },
                         showSpeakerButtons = localPrefs.showChatSpeakerButtons,
                         showTranslateButtons = localPrefs.showChatTranslateButtons,
+                        preferredLanguage = localPrefs.preferredLanguage,
                         playingTtsKey = playingTtsKey,
                         loadingTtsKey = loadingTtsKey,
                         translatingChatId = translatingChatId,
@@ -626,7 +628,7 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
                         onSelectTtsSpeed = { viewModel.setTtsSpeed(it) },
                         onSelectAudioRoute = { viewModel.setAudioRouteMode(it) },
                         onSelectStyleMode = { viewModel.setTutorStyleMode(it) },
-                        onSelectTranslationLanguage = { viewModel.setTranslationLanguage(it) },
+                        onSelectPreferredLanguage = { viewModel.setPreferredLanguage(it) },
                         onOpenAiKeys = { navigateTo(AppDestination.AI_KEYS) },
                         onOpenVoiceAudio = { navigateTo(AppDestination.VOICE_AUDIO) },
                         onOpenLevelCheck = { navigateTo(AppDestination.LEVEL_CHECK) },
@@ -730,14 +732,16 @@ private fun AuthenticatedTutorApp(currentUserId: String) {
             state = lookup,
             playingTtsKey = playingTtsKey,
             loadingTtsKey = loadingTtsKey,
+            preferredLanguage = localPrefs.preferredLanguage,
+            onSelectLanguage = { viewModel.refreshWordLookupForLanguage(it) },
             onPlayTts = { k, t -> viewModel.toggleSpeakText(k, t, expressive = false) },
             onSaveWord = { item ->
                 viewModel.saveVocabCard(
                     word = item.word,
                     phonetic = item.phonetic,
                     partOfSpeech = item.partOfSpeech,
-                    definition = if (item.punjabiMeaning.isNotBlank()) {
-                        "${item.englishDefinition} (${item.punjabiMeaning})"
+                    definition = if (item.translatedMeaning.isNotBlank()) {
+                        "${item.englishDefinition} (${item.translatedMeaning})"
                     } else {
                         item.englishDefinition
                     },

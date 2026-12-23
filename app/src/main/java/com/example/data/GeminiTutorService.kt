@@ -627,19 +627,28 @@ class GeminiTutorService(
         return userText to replyText
     }
 
-    // --- 4. Punjabi Translation & Instant Word Dictionary ---
+    // --- 4. Multi-Language Translation & Instant Word Dictionary ---
 
-    suspend fun translateToPunjabi(text: String, targetLanguage: String = "Punjabi"): String {
+    private fun languageWithScriptHint(targetLanguage: String): String {
+        val clean = targetLanguage.trim().ifBlank { "Punjabi" }
+        return when (clean.lowercase()) {
+            "punjabi" -> "Punjabi (Gurmukhi script)"
+            "hindi" -> "Hindi (Devanagari script)"
+            "urdu" -> "Urdu (Nastaliq/Arabic script)"
+            "arabic" -> "Arabic (Arabic script)"
+            "japanese" -> "Japanese"
+            "korean" -> "Korean (Hangul)"
+            else -> clean
+        }
+    }
+
+    suspend fun translateText(text: String, targetLanguage: String = "Punjabi"): String {
         val clean = text.trim().take(3500)
         if (clean.isEmpty()) return ""
-        val scriptHint = when (targetLanguage) {
-            "Punjabi" -> "Punjabi (Gurmukhi script)"
-            "Hindi" -> "Hindi (Devanagari script)"
-            "Urdu" -> "Urdu (Nastaliq/Arabic script)"
-            else -> targetLanguage
-        }
+        val langLabel = targetLanguage.trim().ifBlank { "Punjabi" }
+        val scriptHint = languageWithScriptHint(langLabel)
         val prompt = "Translate the following English text into natural, easy-to-read $scriptHint. " +
-            "Return ONLY the $targetLanguage translation, preserving line breaks if present.\n\n$clean"
+            "Return ONLY the $langLabel translation, preserving line breaks if present.\n\n$clean"
         return executeWithApiPool(
             promptText = prompt,
             expectJson = false,
@@ -652,13 +661,15 @@ class GeminiTutorService(
         )
     }
 
+    suspend fun translateToPunjabi(text: String): String = translateText(text, "Punjabi")
+
     private val wordLookupSchema = Schema.obj(
         properties = mapOf(
             "word" to Schema.string(description = "Clean English base word."),
             "phonetic" to Schema.string(description = "IPA phonetic pronunciation."),
             "partOfSpeech" to Schema.string(description = "noun, verb, adjective, adverb, or phrase."),
             "englishDefinition" to Schema.string(description = "Very simple 1-sentence English definition."),
-            "punjabiMeaning" to Schema.string(description = "Clear Punjabi (Gurmukhi script) meaning of this word in context."),
+            "translatedMeaning" to Schema.string(description = "Clear meaning of this word in context written in the requested target language."),
             "example" to Schema.string(description = "One short everyday English example sentence.")
         )
     )
@@ -677,12 +688,20 @@ class GeminiTutorService(
     private val primaryWordModel by lazy { buildWordLookupModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL) }
     private val fallbackWordModel by lazy { buildWordLookupModel("gemini-4-hydrogen", ThinkingLevel.LOW) }
 
-    suspend fun lookupWordDetails(word: String, contextSentence: String, level: String): WordLookupResult {
+    suspend fun lookupWord(
+        word: String,
+        contextSentence: String,
+        targetLanguage: String = "Punjabi",
+        level: String = "B1"
+    ): WordLookupResult {
         val cleanWord = word.trim().take(60)
-        val prompt = "Explain the English word \"$cleanWord\" for a CEFR $level Punjabi-speaking learner. " +
+        val langLabel = targetLanguage.trim().ifBlank { "Punjabi" }
+        val scriptHint = languageWithScriptHint(langLabel)
+        val prompt = "Explain the English word \"$cleanWord\" for a CEFR $level learner whose native language is $scriptHint. " +
+            "Provide \"translatedMeaning\" written in natural $scriptHint. " +
             "Context sentence: \"$contextSentence\". Return structured JSON matching the schema."
         val jsonString = executeWithApiPool(
-            promptText = "$prompt Keys: word, phonetic, partOfSpeech, englishDefinition, punjabiMeaning, example.",
+            promptText = "$prompt Keys: word, phonetic, partOfSpeech, englishDefinition, translatedMeaning, example.",
             expectJson = true,
             builtInCall = {
                 runWithFallback(primaryWordModel, fallbackWordModel) { model ->
@@ -695,15 +714,30 @@ class GeminiTutorService(
             }
         )
         val json = JSONObject(extractJsonObject(jsonString))
+        val meaning = json.optString("translatedMeaning").trim()
+            .ifBlank { json.optString("punjabiMeaning").trim() }
         return WordLookupResult(
             word = json.optString("word").trim().ifBlank { cleanWord },
             phonetic = json.optString("phonetic").trim(),
             partOfSpeech = json.optString("partOfSpeech").trim().ifBlank { "word" },
             englishDefinition = json.optString("englishDefinition").trim(),
-            punjabiMeaning = json.optString("punjabiMeaning").trim(),
+            translatedMeaning = meaning,
+            meaningLanguage = langLabel,
             example = json.optString("example").trim()
         )
     }
+
+    suspend fun lookupWordDetails(
+        word: String,
+        contextSentence: String,
+        level: String,
+        targetLanguage: String = "Punjabi"
+    ): WordLookupResult = lookupWord(
+        word = word,
+        contextSentence = contextSentence,
+        targetLanguage = targetLanguage,
+        level = level
+    )
 
     // --- 5. Dictation Passage Generator & Handwritten Copy Spelling Checker (gemini-4-neon) ---
 

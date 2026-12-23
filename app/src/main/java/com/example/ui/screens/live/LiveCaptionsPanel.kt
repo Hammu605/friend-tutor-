@@ -60,6 +60,7 @@ fun LiveCaptionsPanel(
     liveLines: List<LiveTranscriptLine>,
     liveFullPunjabi: String?,
     isTranslatingLive: Boolean,
+    preferredLanguage: String = "Punjabi",
     isReplying: Boolean = false,
     inlineError: String? = null,
     onTranslateLine: (LiveTranscriptLine) -> Unit,
@@ -135,14 +136,14 @@ fun LiveCaptionsPanel(
                         } else {
                             Icon(
                                 imageVector = Icons.Rounded.Translate,
-                                contentDescription = "Translate full conversation to Punjabi",
+                                contentDescription = "Translate full conversation to $preferredLanguage",
                                 tint = MaterialTheme.colorScheme.tertiaryContainer,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = if (liveFullPunjabi != null) "Hide ਪੰਜਾਬੀ" else "ਪੰਜਾਬੀ All",
+                            text = if (liveFullPunjabi != null) "Hide $preferredLanguage" else "$preferredLanguage All",
                             color = MaterialTheme.colorScheme.tertiaryContainer,
                             style = MaterialTheme.typography.labelMedium
                         )
@@ -160,7 +161,7 @@ fun LiveCaptionsPanel(
                 ) {
                     Column(modifier = Modifier.padding(10.dp)) {
                         Text(
-                            text = "ਪੂਰੀ ਗੱਲਬਾਤ (Punjabi)",
+                            text = "Full Conversation ($preferredLanguage)",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onTertiaryContainer
@@ -255,7 +256,7 @@ fun LiveCaptionsPanel(
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Translate,
-                                                    contentDescription = "Translate this line",
+                                                    contentDescription = "Translate this line to $preferredLanguage",
                                                     tint = MaterialTheme.colorScheme.tertiaryContainer,
                                                     modifier = Modifier.size(16.dp)
                                                 )

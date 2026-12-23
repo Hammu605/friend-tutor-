@@ -82,6 +82,8 @@ class ChatController(
     private val chatHistory = mutableListOf<Content>()
     private var chatStartedAtMs: Long = System.currentTimeMillis()
     private var userTurnsSinceMemoryExtract: Int = 0
+    private var lastLookupWord: String? = null
+    private var lastLookupContext: String = ""
 
     fun selectScenario(scenario: TutorScenario) {
         _selectedScenario.value = scenario
@@ -184,9 +186,9 @@ class ChatController(
         scope.launch {
             _translatingChatId.value = msg.id
             try {
-                val punjabi = aiService.translateToPunjabi(msg.text, targetLanguage = prefsProvider().translationLanguage)
+                val translated = aiService.translateText(msg.text, targetLanguage = prefsProvider().preferredLanguage)
                 _chatMessages.value = _chatMessages.value.map {
-                    if (it.id == msg.id) it.copy(punjabiTranslation = punjabi) else it
+                    if (it.id == msg.id) it.copy(punjabiTranslation = translated) else it
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -210,7 +212,7 @@ class ChatController(
         scope.launch {
             _isTranslatingFullChat.value = true
             try {
-                _fullChatTranslation.value = aiService.translateToPunjabi(conversation, targetLanguage = prefsProvider().translationLanguage)
+                _fullChatTranslation.value = aiService.translateText(conversation, targetLanguage = prefsProvider().preferredLanguage)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -221,13 +223,21 @@ class ChatController(
         }
     }
 
-    fun lookupWord(word: String, contextSentence: String) {
+    fun lookupWord(word: String, contextSentence: String, targetLanguage: String? = null) {
         val cleaned = word.trim().trim { !it.isLetterOrDigit() && it != '\'' && it != '-' }
         if (cleaned.isEmpty()) return
+        val lang = targetLanguage?.trim()?.takeIf { it.isNotEmpty() } ?: prefsProvider().preferredLanguage
+        lastLookupWord = cleaned
+        lastLookupContext = contextSentence
         _wordLookupState.value = UiState.Loading
         scope.launch {
             try {
-                val result = aiService.lookupWordDetails(cleaned, contextSentence, levelProvider())
+                val result = aiService.lookupWord(
+                    word = cleaned,
+                    contextSentence = contextSentence,
+                    targetLanguage = lang,
+                    level = levelProvider()
+                )
                 _wordLookupState.value = UiState.Success(result)
             } catch (e: CancellationException) {
                 throw e
@@ -236,6 +246,12 @@ class ChatController(
                 _wordLookupState.value = UiState.Error(e.localizedMessage ?: "Could not look up \"$cleaned\".")
             }
         }
+    }
+
+    fun refreshLastWordLookup(targetLanguage: String) {
+        val word = lastLookupWord ?: return
+        if (_wordLookupState.value == null) return
+        lookupWord(word = word, contextSentence = lastLookupContext, targetLanguage = targetLanguage)
     }
 
     fun dismissWordLookup() {

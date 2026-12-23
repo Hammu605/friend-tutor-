@@ -7,8 +7,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-val TRANSLATION_LANGUAGES = listOf("Punjabi", "Hindi", "Urdu", "Spanish", "French")
-
 data class LocalTutorPreferences(
     val autoReadTutorReplies: Boolean = false,
     val ttsSpeed: Float = 1.0f,
@@ -21,7 +19,7 @@ data class LocalTutorPreferences(
     val showChatSpeakerButtons: Boolean = true,
     val showChatTranslateButtons: Boolean = true,
     val tutorStyleMode: TutorStyleMode = TutorStyleMode.FRIEND,
-    val translationLanguage: String = "Punjabi",
+    val preferredLanguage: String = "Punjabi",
 )
 
 /**
@@ -52,8 +50,13 @@ class UserSettingsStore(context: Context) {
         )
         val styleRaw = prefs.getString("tutor_style_mode", TutorStyleMode.FRIEND.name)
         val styleMode = TutorStyleMode.entries.firstOrNull { it.name == styleRaw } ?: TutorStyleMode.FRIEND
-        val savedLang = prefs.getString("translation_language", "Punjabi").orEmpty()
-            .takeIf { it in TRANSLATION_LANGUAGES } ?: "Punjabi"
+        val savedLang = prefs.getString("preferred_language", null)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: prefs.getString("translation_language", "Punjabi")
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+            ?: "Punjabi"
         return LocalTutorPreferences(
             autoReadTutorReplies = prefs.getBoolean("auto_read_tutor", false),
             ttsSpeed = prefs.getFloat("tts_speed", 1.0f).coerceIn(0.6f, 1.75f),
@@ -66,7 +69,7 @@ class UserSettingsStore(context: Context) {
             showChatSpeakerButtons = prefs.getBoolean("show_chat_speaker_buttons", true),
             showChatTranslateButtons = prefs.getBoolean("show_chat_translate_buttons", true),
             tutorStyleMode = styleMode,
-            translationLanguage = savedLang
+            preferredLanguage = savedLang
         )
     }
 
@@ -147,9 +150,9 @@ class UserSettingsStore(context: Context) {
         _prefsFlow.value = _prefsFlow.value.copy(tutorStyleMode = mode)
     }
 
-    fun setTranslationLanguage(language: String) {
-        val safe = language.takeIf { it in TRANSLATION_LANGUAGES } ?: "Punjabi"
-        prefs.edit().putString("translation_language", safe).apply()
-        _prefsFlow.value = _prefsFlow.value.copy(translationLanguage = safe)
+    fun setPreferredLanguage(language: String) {
+        val safe = language.trim().take(40).ifBlank { "Punjabi" }
+        prefs.edit().putString("preferred_language", safe).apply()
+        _prefsFlow.value = _prefsFlow.value.copy(preferredLanguage = safe)
     }
 }

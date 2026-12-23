@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,22 +12,34 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.SUPPORTED_LANGUAGES
 import com.example.data.UiState
 import com.example.data.WordLookupResult
 
@@ -36,10 +49,20 @@ fun WordDetailSheet(
     state: UiState<WordLookupResult>,
     playingTtsKey: String?,
     loadingTtsKey: String?,
+    preferredLanguage: String = "Punjabi",
+    onSelectLanguage: (String) -> Unit = {},
     onPlayTts: (String, String) -> Unit,
     onSaveWord: (WordLookupResult) -> Unit,
     onDismiss: () -> Unit
 ) {
+    var showLangMenu by remember { mutableStateOf(false) }
+    var showCustomInput by remember { mutableStateOf(false) }
+    var customLangDraft by remember(preferredLanguage) {
+        mutableStateOf(
+            if (SUPPORTED_LANGUAGES.any { it.equals(preferredLanguage, ignoreCase = true) }) "" else preferredLanguage
+        )
+    }
+
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -47,6 +70,104 @@ fun WordDetailSheet(
                 .padding(horizontal = 24.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Quick language switcher row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Meaning Language",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Box {
+                    FilterChip(
+                        selected = true,
+                        onClick = { showLangMenu = true },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Translate,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.ArrowDropDown,
+                                contentDescription = "Change meaning language",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        label = { Text(preferredLanguage, maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("lookup_language_chip")
+                    )
+                    DropdownMenu(
+                        expanded = showLangMenu,
+                        onDismissRequest = { showLangMenu = false }
+                    ) {
+                        SUPPORTED_LANGUAGES.forEach { lang ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = lang,
+                                        fontWeight = if (lang.equals(preferredLanguage, ignoreCase = true)) {
+                                            FontWeight.Bold
+                                        } else {
+                                            FontWeight.Normal
+                                        }
+                                    )
+                                },
+                                onClick = {
+                                    showLangMenu = false
+                                    showCustomInput = false
+                                    onSelectLanguage(lang)
+                                }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Custom language...") },
+                            onClick = {
+                                showLangMenu = false
+                                showCustomInput = true
+                            }
+                        )
+                    }
+                }
+            }
+
+            if (showCustomInput) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = customLangDraft,
+                        onValueChange = { customLangDraft = it.take(40) },
+                        placeholder = { Text("Enter language...") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("lookup_custom_lang_input")
+                    )
+                    TextButton(
+                        onClick = {
+                            val cleaned = customLangDraft.trim()
+                            if (cleaned.isNotEmpty()) {
+                                showCustomInput = false
+                                onSelectLanguage(cleaned)
+                            }
+                        },
+                        enabled = customLangDraft.isNotBlank(),
+                        modifier = Modifier.testTag("lookup_custom_lang_apply")
+                    ) {
+                        Text("Apply")
+                    }
+                }
+            }
+
             when (state) {
                 is UiState.Loading -> {
                     Column(
@@ -57,7 +178,7 @@ fun WordDetailSheet(
                     ) {
                         CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                         Spacer(modifier = Modifier.height(10.dp))
-                        Text("Looking up word & Punjabi meaning...")
+                        Text("Looking up word & $preferredLanguage meaning...")
                     }
                 }
                 is UiState.Error -> {
@@ -105,7 +226,7 @@ fun WordDetailSheet(
                         )
                     }
 
-                    if (item.punjabiMeaning.isNotBlank()) {
+                    if (item.translatedMeaning.isNotBlank()) {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -113,14 +234,14 @@ fun WordDetailSheet(
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Text(
-                                    text = "ਪੰਜਾਬੀ ਅਰਥ",
+                                    text = "${item.meaningLanguage} meaning",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = item.punjabiMeaning,
+                                    text = item.translatedMeaning,
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer
                                 )

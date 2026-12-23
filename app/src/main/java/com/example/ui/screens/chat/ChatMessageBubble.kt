@@ -59,7 +59,8 @@ fun ChatMessageBubble(
     onWordTap: (String) -> Unit,
     onSaveSentence: () -> Unit = {},
     showSpeakerButtons: Boolean = true,
-    showTranslateButtons: Boolean = true
+    showTranslateButtons: Boolean = true,
+    preferredLanguage: String = "Punjabi"
 ) {
     var savedLocally by remember(message.id) { mutableStateOf(false) }
     Column(
@@ -201,13 +202,13 @@ fun ChatMessageBubble(
                                     } else {
                                         Icon(
                                             imageVector = Icons.Rounded.Translate,
-                                            contentDescription = "Translate message",
+                                            contentDescription = "Translate to $preferredLanguage",
                                             modifier = Modifier.size(15.dp)
                                         )
                                     }
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
-                                        text = if (message.punjabiTranslation != null) "Hide" else "ਪੰਜਾਬੀ",
+                                        text = if (message.punjabiTranslation != null) "Hide" else preferredLanguage,
                                         style = MaterialTheme.typography.labelMedium,
                                         maxLines = 1,
                                         softWrap = false

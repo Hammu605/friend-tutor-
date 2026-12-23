@@ -82,12 +82,25 @@ data class LiveTranscriptLine(
     val isSystemNote: Boolean = false
 )
 
+val SUPPORTED_LANGUAGES = listOf(
+    "Punjabi",
+    "Hindi",
+    "Urdu",
+    "Spanish",
+    "French",
+    "Arabic",
+    "German",
+    "Japanese",
+    "Korean"
+)
+
 data class WordLookupResult(
     val word: String,
     val phonetic: String,
     val partOfSpeech: String,
     val englishDefinition: String,
-    val punjabiMeaning: String,
+    val translatedMeaning: String,
+    val meaningLanguage: String = "Punjabi",
     val example: String,
 )
 
