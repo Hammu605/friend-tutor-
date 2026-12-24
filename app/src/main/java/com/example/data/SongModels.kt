@@ -8,11 +8,32 @@ val SONG_SPEED_OPTIONS = listOf(0.75f, 1.0f, 1.25f)
 data class SongItem(
     val id: String = UUID.randomUUID().toString(),
     val title: String,
-    val audioUriString: String,
+    val audioUriString: String = "",
+    val youtubeVideoId: String = "",
     val lyricsText: String = "",
     val playbackSpeed: Float = 1.0f,
     val updatedAtMillis: Long = System.currentTimeMillis()
+) {
+    val isYouTubeSong: Boolean get() = youtubeVideoId.isNotBlank()
+}
+
+private val YOUTUBE_ID_REGEX = Regex("""^[A-Za-z0-9_-]{11}$""")
+private val YOUTUBE_URL_PATTERNS = listOf(
+    Regex("""(?:youtube\.com|youtube-nocookie\.com)/watch\?(?:.*&)?v=([A-Za-z0-9_-]{11})"""),
+    Regex("""youtu\.be/([A-Za-z0-9_-]{11})"""),
+    Regex("""youtube\.com/(?:shorts|embed|live|v)/([A-Za-z0-9_-]{11})""")
 )
+
+fun extractYoutubeVideoId(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return ""
+    if (YOUTUBE_ID_REGEX.matches(trimmed)) return trimmed
+    for (pattern in YOUTUBE_URL_PATTERNS) {
+        val match = pattern.find(trimmed)
+        if (match != null) return match.groupValues[1]
+    }
+    return ""
+}
 
 data class LyricLine(
     val index: Int,

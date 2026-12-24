@@ -93,6 +93,8 @@ import com.example.data.parseLyrics
 import com.example.ui.components.EditorialBadge
 import com.example.ui.screens.songs.SongEditorSheet
 import com.example.ui.screens.songs.SongLyricsAiSheet
+import com.example.ui.screens.songs.YouTubePlayerController
+import com.example.ui.screens.songs.YouTubeSongPlayer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -141,8 +143,9 @@ fun SongsScreen(
     }
     var lyricsActionError by remember(selectedSong?.id) { mutableStateOf<String?>(null) }
 
-    // MediaPlayer state
+    // MediaPlayer + YouTube controller state
     val playerHolder = remember { arrayOfNulls<MediaPlayer>(1) }
+    val ytController = remember { YouTubePlayerController() }
     var isPrepared by remember { mutableStateOf(false) }
     var isPreparing by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(false) }
@@ -181,11 +184,14 @@ fun SongsScreen(
     }
 
     DisposableEffect(Unit) {
-        onDispose { releasePlayer() }
+        onDispose {
+            releasePlayer()
+            ytController.release()
+        }
     }
 
-    // Prepare selected song audio whenever song ID or URI changes
-    LaunchedEffect(selectedSong?.id, selectedSong?.audioUriString) {
+    // Prepare selected song audio whenever song ID or source changes
+    LaunchedEffect(selectedSong?.id, selectedSong?.audioUriString, selectedSong?.youtubeVideoId) {
         releasePlayer()
         positionMs = 0L
         durationMs = 0L
@@ -193,6 +199,11 @@ fun SongsScreen(
         playerError = null
 
         val song = selectedSong ?: return@LaunchedEffect
+        if (song.isYouTubeSong) {
+            // YouTubeSongPlayer handles playback & emits onTimeUpdate callbacks
+            return@LaunchedEffect
+        }
+        if (song.audioUriString.isBlank()) return@LaunchedEffect
         isPreparing = true
         val mp = MediaPlayer()
         playerHolder[0] = mp
@@ -233,9 +244,9 @@ fun SongsScreen(
         }
     }
 
-    // Smooth progress polling while playing
-    LaunchedEffect(isPlaying, isPrepared, selectedSong?.id) {
-        while (isPlaying && isPrepared) {
+    // Smooth progress polling while playing local MediaPlayer
+    LaunchedEffect(isPlaying, isPrepared, selectedSong?.id, selectedSong?.isYouTubeSong) {
+        while (isPlaying && isPrepared && selectedSong?.isYouTubeSong != true) {
             val mp = playerHolder[0]
             if (mp != null && !isSeeking) {
                 runCatching {
@@ -287,18 +298,26 @@ fun SongsScreen(
     fun seekToMs(targetMs: Long) {
         val clamped = if (durationMs > 0L) targetMs.coerceIn(0L, durationMs) else targetMs.coerceAtLeast(0L)
         positionMs = clamped
-        val mp = playerHolder[0]
-        if (mp != null && isPrepared) {
-            runCatching { mp.seekTo(clamped.toInt()) }
+        if (selectedSong?.isYouTubeSong == true) {
+            ytController.seekTo(clamped / 1000.0)
+        } else {
+            val mp = playerHolder[0]
+            if (mp != null && isPrepared) {
+                runCatching { mp.seekTo(clamped.toInt()) }
+            }
         }
     }
 
     fun changeSpeed(speed: Float) {
         playbackSpeed = speed
         selectedSong?.let { songStore.updatePlaybackSpeed(it.id, speed) }
-        val mp = playerHolder[0]
-        if (mp != null && isPrepared && isPlaying) {
-            applySpeedSafely(mp, speed, resumeIfPlaying = true)
+        if (selectedSong?.isYouTubeSong == true) {
+            ytController.setPlaybackRate(speed)
+        } else {
+            val mp = playerHolder[0]
+            if (mp != null && isPrepared && isPlaying) {
+                applySpeedSafely(mp, speed, resumeIfPlaying = true)
+            }
         }
     }
 
@@ -408,7 +427,7 @@ fun SongsScreen(
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = "Pick any audio file from your phone and paste plain or [mm:ss] LRC lyrics. Lyrics highlight automatically as you listen, and you can tap any word for meaning.",
+                            text = "Add a YouTube song link or pick an audio file from your phone, then auto-find or paste [mm:ss] LRC lyrics. Lyrics highlight automatically as you listen, and you can tap any word for meaning.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
@@ -504,6 +523,13 @@ fun SongsScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
+                                    if (activeSong.isYouTubeSong) {
+                                        EditorialBadge(
+                                            label = "YOUTUBE",
+                                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                        )
+                                    }
                                     if (hasSyncedTimestamps) {
                                         EditorialBadge(
                                             label = "LRC SYNCED",
@@ -549,113 +575,156 @@ fun SongsScreen(
                             }
                         }
 
-                        val displayPos = if (isSeeking) seekSliderMs else positionMs
-                        val maxMs = durationMs.coerceAtLeast(1L)
-
-                        Slider(
-                            value = displayPos.toFloat().coerceIn(0f, maxMs.toFloat()),
-                            onValueChange = {
-                                isSeeking = true
-                                seekSliderMs = it.toLong()
-                            },
-                            onValueChangeFinished = {
-                                seekToMs(seekSliderMs)
-                                isSeeking = false
-                            },
-                            valueRange = 0f..maxMs.toFloat(),
-                            enabled = isPrepared,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("songs_seek_slider")
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = formatSongTime(displayPos),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                        if (activeSong.isYouTubeSong) {
+                            YouTubeSongPlayer(
+                                videoId = activeSong.youtubeVideoId,
+                                controller = ytController,
+                                playbackSpeed = playbackSpeed,
+                                onTimeUpdate = { pos, dur, playing ->
+                                    positionMs = pos
+                                    if (dur > 0L) durationMs = dur
+                                    isPlaying = playing
+                                },
+                                onPlayerError = { msg -> playerError = msg }
                             )
-                            Text(
-                                text = formatSongTime(durationMs),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        // Playback Controls + Speed chips
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                IconButton(
-                                    onClick = { seekToMs(positionMs - 10_000L) },
-                                    enabled = isPrepared,
-                                    modifier = Modifier.testTag("songs_rewind_10")
-                                ) {
-                                    Icon(Icons.Rounded.Replay10, contentDescription = "Back 10 seconds")
-                                }
-                                FilledIconButton(
-                                    onClick = { togglePlayPause() },
-                                    enabled = isPrepared || isPreparing,
-                                    colors = IconButtonDefaults.filledIconButtonColors(
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary
-                                    ),
-                                    modifier = Modifier
-                                        .size(52.dp)
-                                        .testTag("songs_play_pause_button")
-                                ) {
-                                    when {
-                                        isPreparing -> CircularProgressIndicator(
-                                            color = MaterialTheme.colorScheme.onPrimary,
-                                            strokeWidth = 2.dp,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                        isPlaying -> Icon(
-                                            imageVector = Icons.Rounded.Pause,
-                                            contentDescription = "Pause song",
-                                            modifier = Modifier.size(28.dp)
-                                        )
-                                        else -> Icon(
-                                            imageVector = Icons.Rounded.PlayArrow,
-                                            contentDescription = "Play song",
-                                            modifier = Modifier.size(28.dp)
+                                Text(
+                                    text = "${formatSongTime(positionMs)} / ${formatSongTime(durationMs)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    SONG_SPEED_OPTIONS.forEach { spd ->
+                                        val selected = kotlin.math.abs(playbackSpeed - spd) < 0.02f
+                                        FilterChip(
+                                            selected = selected,
+                                            onClick = { changeSpeed(spd) },
+                                            label = {
+                                                Text(
+                                                    text = formatSongSpeed(spd),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("songs_yt_speed_${formatSongSpeed(spd)}")
                                         )
                                     }
                                 }
-                                IconButton(
-                                    onClick = { seekToMs(positionMs + 10_000L) },
-                                    enabled = isPrepared,
-                                    modifier = Modifier.testTag("songs_forward_10")
-                                ) {
-                                    Icon(Icons.Rounded.Forward10, contentDescription = "Forward 10 seconds")
-                                }
+                            }
+                        } else {
+                            val displayPos = if (isSeeking) seekSliderMs else positionMs
+                            val maxMs = durationMs.coerceAtLeast(1L)
+
+                            Slider(
+                                value = displayPos.toFloat().coerceIn(0f, maxMs.toFloat()),
+                                onValueChange = {
+                                    isSeeking = true
+                                    seekSliderMs = it.toLong()
+                                },
+                                onValueChangeFinished = {
+                                    seekToMs(seekSliderMs)
+                                    isSeeking = false
+                                },
+                                valueRange = 0f..maxMs.toFloat(),
+                                enabled = isPrepared,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("songs_seek_slider")
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = formatSongTime(displayPos),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = formatSongTime(durationMs),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
 
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                SONG_SPEED_OPTIONS.forEach { spd ->
-                                    val selected = kotlin.math.abs(playbackSpeed - spd) < 0.02f
-                                    FilterChip(
-                                        selected = selected,
-                                        onClick = { changeSpeed(spd) },
-                                        label = {
-                                            Text(
-                                                text = formatSongSpeed(spd),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                maxLines = 1,
-                                                softWrap = false
+                            // Playback Controls + Speed chips
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    IconButton(
+                                        onClick = { seekToMs(positionMs - 10_000L) },
+                                        enabled = isPrepared,
+                                        modifier = Modifier.testTag("songs_rewind_10")
+                                    ) {
+                                        Icon(Icons.Rounded.Replay10, contentDescription = "Back 10 seconds")
+                                    }
+                                    FilledIconButton(
+                                        onClick = { togglePlayPause() },
+                                        enabled = isPrepared || isPreparing,
+                                        colors = IconButtonDefaults.filledIconButtonColors(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary
+                                        ),
+                                        modifier = Modifier
+                                            .size(52.dp)
+                                            .testTag("songs_play_pause_button")
+                                    ) {
+                                        when {
+                                            isPreparing -> CircularProgressIndicator(
+                                                color = MaterialTheme.colorScheme.onPrimary,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(22.dp)
                                             )
-                                        },
-                                        modifier = Modifier.testTag("songs_speed_${formatSongSpeed(spd)}")
-                                    )
+                                            isPlaying -> Icon(
+                                                imageVector = Icons.Rounded.Pause,
+                                                contentDescription = "Pause song",
+                                                modifier = Modifier.size(28.dp)
+                                            )
+                                            else -> Icon(
+                                                imageVector = Icons.Rounded.PlayArrow,
+                                                contentDescription = "Play song",
+                                                modifier = Modifier.size(28.dp)
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { seekToMs(positionMs + 10_000L) },
+                                        enabled = isPrepared,
+                                        modifier = Modifier.testTag("songs_forward_10")
+                                    ) {
+                                        Icon(Icons.Rounded.Forward10, contentDescription = "Forward 10 seconds")
+                                    }
+                                }
+
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    SONG_SPEED_OPTIONS.forEach { spd ->
+                                        val selected = kotlin.math.abs(playbackSpeed - spd) < 0.02f
+                                        FilterChip(
+                                            selected = selected,
+                                            onClick = { changeSpeed(spd) },
+                                            label = {
+                                                Text(
+                                                    text = formatSongSpeed(spd),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("songs_speed_${formatSongSpeed(spd)}")
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -820,10 +889,15 @@ fun SongsScreen(
                                     },
                                     onWordTap = { word ->
                                         if (pauseOnWordTap && isPlaying) {
-                                            playerHolder[0]?.let { mp ->
-                                                runCatching {
-                                                    mp.pause()
-                                                    isPlaying = false
+                                            if (activeSong.isYouTubeSong) {
+                                                ytController.pause()
+                                                isPlaying = false
+                                            } else {
+                                                playerHolder[0]?.let { mp ->
+                                                    runCatching {
+                                                        mp.pause()
+                                                        isPlaying = false
+                                                    }
                                                 }
                                             }
                                         }
@@ -854,14 +928,16 @@ fun SongsScreen(
     if (showEditor) {
         SongEditorSheet(
             editingSong = editingSong,
-            onSave = { title, uriString, lyrics ->
+            onSave = { title, uriString, youtubeVideoId, lyrics ->
                 val target = editingSong?.copy(
                     title = title,
                     audioUriString = uriString,
+                    youtubeVideoId = youtubeVideoId,
                     lyricsText = lyrics
                 ) ?: SongItem(
                     title = title,
                     audioUriString = uriString,
+                    youtubeVideoId = youtubeVideoId,
                     lyricsText = lyrics
                 )
                 val saved = songStore.upsertSong(target)
@@ -871,6 +947,7 @@ fun SongsScreen(
                 {
                     if (selectedSongId == toDelete.id) {
                         releasePlayer()
+                        ytController.pause()
                         selectedSongId = null
                     }
                     songStore.deleteSong(toDelete.id)

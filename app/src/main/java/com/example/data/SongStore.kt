@@ -19,6 +19,8 @@ class SongStore(context: Context) {
         val safeSpeed = song.playbackSpeed.coerceIn(0.75f, 1.25f)
         val normalized = song.copy(
             title = song.title.trim().ifBlank { "Untitled Song" },
+            audioUriString = song.audioUriString.trim(),
+            youtubeVideoId = extractYoutubeVideoId(song.youtubeVideoId),
             playbackSpeed = safeSpeed,
             updatedAtMillis = System.currentTimeMillis()
         )
@@ -57,12 +59,14 @@ class SongStore(context: Context) {
                     val id = obj.optString("id").trim()
                     val title = obj.optString("title").trim()
                     val uri = obj.optString("audioUriString").trim()
-                    if (id.isBlank() || uri.isBlank()) continue
+                    val ytId = extractYoutubeVideoId(obj.optString("youtubeVideoId"))
+                    if (id.isBlank() || (uri.isBlank() && ytId.isBlank())) continue
                     add(
                         SongItem(
                             id = id,
                             title = title.ifBlank { "Untitled Song" },
                             audioUriString = uri,
+                            youtubeVideoId = ytId,
                             lyricsText = obj.optString("lyricsText"),
                             playbackSpeed = obj.optDouble("playbackSpeed", 1.0).toFloat().coerceIn(0.75f, 1.25f),
                             updatedAtMillis = obj.optLong("updatedAtMillis", System.currentTimeMillis())
@@ -81,6 +85,7 @@ class SongStore(context: Context) {
                     put("id", song.id)
                     put("title", song.title)
                     put("audioUriString", song.audioUriString)
+                    put("youtubeVideoId", song.youtubeVideoId)
                     put("lyricsText", song.lyricsText)
                     put("playbackSpeed", song.playbackSpeed.toDouble())
                     put("updatedAtMillis", song.updatedAtMillis)
